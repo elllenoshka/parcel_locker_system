@@ -37,7 +37,7 @@ CREATE TABLE parcel(
 
 CREATE UNIQUE INDEX uq_parcel_active_cell
     ON parcel (cell_id)
-    WHERE status IN ('held', 'dropped', 'returned');
+    WHERE status IN ('held', 'dropped');
 
 CREATE INDEX idx_cell_available
     ON cell (locker_id, size)

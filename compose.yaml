@@ -55,6 +55,24 @@ services:
       - app-b
     restart: unless-stopped
 
+  dpc:
+    build: ./dpc
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
+      SPRING_DATASOURCE_USERNAME: dpc
+      SPRING_DATASOURCE_PASSWORD: dpc_local
+      API_TOKEN: dev-token
+      QUEUE_CAPACITY: 50
+      WORKERS: 4
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+
 
 volumes:
   pgdata:
