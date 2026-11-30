@@ -1,3 +1,15 @@
+x-server: &web-server
+  build: ./web
+  environment: &web-server-env
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/app
+    SPRING_DATASOURCE_USERNAME: app
+    SPRING_DATASOURCE_PASSWORD: app
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
+  stop_grace_period: 30s
+
 services:
   postgres:
     image: postgres:17.11
@@ -7,32 +19,60 @@ services:
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
     ports:
-      - "5434:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./init-databases:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d app"]
       interval: 2s
       timeout: 5s
       retries: 30
 
-  postgres-dpc:
-    image: postgres:17-alpine
-    container_name: dpc-postgres
+  app-a:
+    <<: *web-server
     environment:
-      POSTGRES_USER: dpc
-      POSTGRES_PASSWORD: dpc_local
-      POSTGRES_DB: dpc
+      <<: *web-server-env
+      INSTANCE: app-a
     ports:
-      - "5433:5432"
+      - "${APP_A_PORT:-8001}:8080"
+  app-b:
+    <<: *web-server
+    environment:
+      <<: *web-server-env
+      INSTANCE: app-b
+    ports:
+      - "${APP_B_PORT:-8002}:8080"
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${NGINX_PORT:-8080}:80"
     volumes:
-      - dpc_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dpc -d dpc"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+      - ./configs/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app-a
+      - app-b
+    restart: unless-stopped
+
+  dpc:
+    build: ./dpc
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
+      SPRING_DATASOURCE_USERNAME: dpc
+      SPRING_DATASOURCE_PASSWORD: dpc_local
+      API_TOKEN: dev-token
+      QUEUE_CAPACITY: 50
+      WORKERS: 4
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+
 
 volumes:
   pgdata:
-  dpc_pgdata:
