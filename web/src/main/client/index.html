@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Поштомати — бронювання</title>
     <link rel="stylesheet" href="./style.css">
+    <script src="./app.js" defer></script>
 </head>
 <body>
 <header class="header">
@@ -62,6 +63,18 @@
                             required
                     >
                 </div>
+            </div>
+
+            <div class="field">
+                <label for="recipient-phone">Телефон отримувача</label>
+                <input
+                        id="recipient-phone"
+                        name="recipientPhone"
+                        type="tel"
+                        autocomplete="tel"
+                        placeholder="+380501234567"
+                        required
+                >
             </div>
 
             <button type="submit" disabled>
