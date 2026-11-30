@@ -35,14 +35,14 @@ services:
       <<: *web-server-env
       INSTANCE: app-a
     ports:
-      - "${APP_A_PORT:-8001}:8000"
+      - "${APP_A_PORT:-8001}:8080"
   app-b:
     <<: *web-server
     environment:
       <<: *web-server-env
       INSTANCE: app-b
     ports:
-      - "${APP_B_PORT:-8002}:8000"
+      - "${APP_B_PORT:-8002}:8080"
 
   nginx:
     image: nginx:1.27-alpine
