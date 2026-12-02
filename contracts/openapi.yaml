@@ -500,7 +500,6 @@ components:
         - id
         - lockerId
         - cellId
-        - recipientPhone
         - weightG
         - size
         - status
@@ -577,7 +576,6 @@ components:
       additionalProperties: false
       required:
         - lockerId
-        - recipientPhone
         - weightG
         - size
       properties:
@@ -587,6 +585,7 @@ components:
             - locker-0001
         recipientPhone:
           type: string
+          description: Optional recipient phone number.
           examples:
             - '+380501234567'
         weightG:
