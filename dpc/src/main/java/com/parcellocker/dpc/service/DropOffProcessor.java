@@ -32,8 +32,23 @@ public class DropOffProcessor {
     public void process(DropOffRequest request) {
         try {
             dropOffs.updateState(request.dropId(), "processing", null);
-            registerShipment();          // повільний виклик, блокування не тримаємо
-            allocator.allocate(request); // критична секція всередині
+
+// Вимірюємо час повільного зовнішнього виклику.
+            long callStarted = System.nanoTime();
+
+            registerShipment();
+
+            long callDurationMs =
+                    (System.nanoTime() - callStarted) / 1_000_000;
+
+            log.info(
+                    "DPC_SLOW_CALL drop_id={} duration_ms={}",
+                    request.dropId(),
+                    callDurationMs
+            );
+
+// Після повільного виклику виконується предметна зміна.
+            allocator.allocate(request);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             fail(request, "interrupted");

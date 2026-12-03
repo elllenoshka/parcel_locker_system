@@ -1,0 +1,281 @@
+openapi: 3.1.0
+info:
+  title: C11 «Поштомати» — DPC API
+  version: 1.0.0
+  description: |
+    API частини DPC для приймання та асинхронного оброблення запитів на закладання посилок.
+    Сервіс приймає запит у bounded queue та повертає 202 Accepted до завершення оброблення.
+    Маршрути /v1 потребують Authorization: Bearer <API_TOKEN>.
+    Помилки повертаються у форматі Problem Details (application/problem+json).
+servers:
+  - url: http://localhost:8000
+security:
+  - apiToken: []
+
+paths:
+  /health:
+    get:
+      operationId: getDpcHealth
+      summary: Перевірка працездатності DPC процесу
+      description: Liveness endpoint; не звертається до PostgreSQL.
+      security: []
+      responses:
+        '200':
+          description: Процес працює.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    examples: [ok]
+
+  /v1/drop-offs:
+    post:
+      operationId: createDropOff
+      summary: Прийняти запит на закладання посилки в обмежену чергу
+      description: |
+        Успішне приймання повертає 202 Accepted до завершення оброблення.
+        Повтор із тим самим drop_id повертає наявний запис і не додає операцію до черги вдруге.
+      x-course: receiver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DropOffRequest'
+            examples:
+              normal:
+                summary: Коректний запит для контрольного ресурсу
+                value:
+                  drop_id: dpc-check-{uuid}
+                  parcel_id: parcel-{uuid}
+                  locker_id: locker-check
+                  size: M
+      responses:
+        '202':
+          description: Запит прийнято до оброблення.
+          headers:
+            Location:
+              description: URL для читання стану операції.
+              schema:
+                type: string
+                examples: [/v1/drop-offs/dpc-check-123]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DropOff'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: Обмежена черга заповнена; запит не прийнято.
+          headers:
+            Retry-After:
+              description: Кількість секунд до повторної спроби.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  /v1/drop-offs/{id}:
+    get:
+      operationId: getDropOff
+      summary: Отримати стан запиту на закладання
+      x-course: request-state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Значення drop_id.
+          schema:
+            type: string
+          example: dpc-check-123
+      responses:
+        '200':
+          description: Поточний стан запиту.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DropOff'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/locker-cells/{lockerId}:
+    get:
+      operationId: getLockerCellState
+      summary: Отримати стан комірок поштомата та результат перевірки інваріанта
+      description: |
+        Поле invariant_ok дорівнює true, якщо для кожного розміру
+        0 <= used <= total і used дорівнює кількості операцій зі станом done.
+      x-course: resource-state
+      parameters:
+        - name: lockerId
+          in: path
+          required: true
+          description: Ідентифікатор поштомата.
+          schema:
+            type: string
+          example: locker-check
+      responses:
+        '200':
+          description: Стан ресурсу поштомата.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LockerCellsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+
+  schemas:
+    DropOffRequest:
+      type: object
+      additionalProperties: false
+      required: [drop_id, parcel_id, locker_id, size]
+      properties:
+        drop_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ["dpc-check-{uuid}"]
+        parcel_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ["parcel-{uuid}"]
+        locker_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: [locker-check]
+        size:
+          type: string
+          enum: [S, M, L]
+          examples: [M]
+
+    DropOff:
+      type: object
+      required:
+        - drop_id
+        - parcel_id
+        - locker_id
+        - size
+        - state
+        - reason
+        - created_at
+        - updated_at
+      properties:
+        drop_id:
+          type: string
+        parcel_id:
+          type: string
+        locker_id:
+          type: string
+        size:
+          type: string
+          enum: [S, M, L]
+        state:
+          type: string
+          enum: [queued, processing, done, rejected, failed]
+        reason:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    LockerCellsResponse:
+      type: object
+      required: [locker_id, cells, invariant_ok]
+      properties:
+        locker_id:
+          type: string
+        cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/CellState'
+        invariant_ok:
+          type: boolean
+          description: true, якщо ресурс задовольняє предметний інваріант.
+
+    CellState:
+      type: object
+      required: [size, total, used, free, done]
+      properties:
+        size:
+          type: string
+          enum: [S, M, L]
+        total:
+          type: integer
+          minimum: 0
+        used:
+          type: integer
+          minimum: 0
+        free:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+
+  responses:
+    BadRequest:
+      description: Некоректний запит.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Відсутній або неправильний Bearer token.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Ресурс або запит не знайдено.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
