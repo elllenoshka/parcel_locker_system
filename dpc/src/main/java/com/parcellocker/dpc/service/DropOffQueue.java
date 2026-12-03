@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.parcellocker.dpc.api.DropOffRequest;
 import jakarta.annotation.PostConstruct;
@@ -16,16 +17,29 @@ import org.springframework.stereotype.Component;
 @Component
 public class DropOffQueue {
 
-    private static final Logger log = LoggerFactory.getLogger(DropOffQueue.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(DropOffQueue.class);
 
     private final BlockingQueue<DropOffRequest> queue;
+
     private final int workers;
+    private final int capacity;
+
     private final DropOffProcessor processor;
+
     private final List<Thread> threads = new ArrayList<>();
 
-    public DropOffQueue(@Value("${app.queue-capacity}") int capacity,
-                        @Value("${app.workers}") int workers,
-                        DropOffProcessor processor) {
+    // Кількість обробників, які зараз виконують завдання.
+    private final AtomicInteger activeWorkers = new AtomicInteger(0);
+
+    // Максимальна кількість одночасно активних обробників.
+    private final AtomicInteger maxActiveWorkers = new AtomicInteger(0);
+
+    public DropOffQueue(
+            @Value("${app.queue-capacity}") int capacity,
+            @Value("${app.workers}") int workers,
+            DropOffProcessor processor) {
+
         if (capacity < 1) {
             throw new IllegalArgumentException(
                     "QUEUE_CAPACITY must be greater than 0");
@@ -35,6 +49,8 @@ public class DropOffQueue {
             throw new IllegalArgumentException(
                     "WORKERS must be greater than 0");
         }
+
+        this.capacity = capacity;
         this.queue = new ArrayBlockingQueue<>(capacity);
         this.workers = workers;
         this.processor = processor;
@@ -42,13 +58,24 @@ public class DropOffQueue {
 
     @PostConstruct
     void start() {
+
         for (int i = 1; i <= workers; i++) {
-            threads.add(Thread.ofPlatform()
-                    .name("drop-worker-" + i)
+
+            int workerId = i;
+
+            Thread thread = Thread.ofPlatform()
+                    .name("drop-worker-" + workerId)
                     .daemon(true)
-                    .start(this::workerLoop));
+                    .start(() -> workerLoop(workerId));
+
+            threads.add(thread);
         }
-        log.info("started {} workers, queue capacity {}", workers, queue.remainingCapacity());
+
+        log.info(
+                "DPC_WORKERS_STARTED count={} queue_capacity={}",
+                workers,
+                capacity
+        );
     }
 
     @PreDestroy
@@ -56,7 +83,10 @@ public class DropOffQueue {
         threads.forEach(Thread::interrupt);
     }
 
-    /** Не блокує: повертає false, якщо черга повна. */
+    /**
+     * Неблокуюче додавання запиту.
+     * Якщо черга заповнена, повертає false.
+     */
     public boolean offer(DropOffRequest request) {
         return queue.offer(request);
     }
@@ -65,16 +95,61 @@ public class DropOffQueue {
         return queue.remainingCapacity() == 0;
     }
 
-    private void workerLoop() {
+    private void workerLoop(int workerId) {
+
+        log.info("DPC_WORKER_READY worker={}", workerId);
+
         while (!Thread.currentThread().isInterrupted()) {
+
             try {
-                DropOffRequest request = queue.take(); // якщо черга порожня, потік чекає
-                processor.process(request);
+
+                // Якщо черга порожня, потік блокується та очікує.
+                DropOffRequest request = queue.take();
+
+                int active = activeWorkers.incrementAndGet();
+
+                int maxActive = maxActiveWorkers.accumulateAndGet(
+                        active,
+                        Math::max
+                );
+
+                log.info(
+                        "DPC_WORKER_BEGIN worker={} drop_id={} active_workers={} max_active_workers={}",
+                        workerId,
+                        request.dropId(),
+                        active,
+                        maxActive
+                );
+
+                try {
+                    processor.process(request);
+                } finally {
+
+                    int activeAfter = activeWorkers.decrementAndGet();
+
+                    log.info(
+                            "DPC_WORKER_END worker={} drop_id={} active_workers={}",
+                            workerId,
+                            request.dropId(),
+                            activeAfter
+                    );
+                }
+
             } catch (InterruptedException e) {
+
                 Thread.currentThread().interrupt();
+                break;
+
             } catch (RuntimeException e) {
-                log.error("worker error", e);
+
+                log.error(
+                        "worker {} error",
+                        workerId,
+                        e
+                );
             }
         }
+
+        log.info("DPC_WORKER_STOPPED worker={}", workerId);
     }
 }

@@ -62,8 +62,10 @@ services:
       SPRING_DATASOURCE_USERNAME: dpc
       SPRING_DATASOURCE_PASSWORD: dpc_local
       API_TOKEN: dev-token
-      QUEUE_CAPACITY: 50
-      WORKERS: 4
+      QUEUE_CAPACITY: ${QUEUE_CAPACITY:-50}
+      WORKERS: ${WORKERS:-4}
+      RESOURCE_MODE: ${RESOURCE_MODE:-locked}
+      RESOURCE_RACE_DELAY_MS: ${RESOURCE_RACE_DELAY_MS:-0}
     ports:
       - "8000:8000"
     depends_on:
