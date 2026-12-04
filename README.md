@@ -57,10 +57,20 @@
 
 Передбачені переходи станів:
 
-- `held → dropped → picked`
-- `held → dropped → returned`
-- `held → expired`
-- `held → cancelled`
+- `held` → `dropped` → `picked`
+- `held` → `dropped` → `returned`
+- `held` → `expired`
+- `held` → `cancelled`
+
+```mermaid
+stateDiagram-v2
+    [*] --> held
+    held --> dropped
+    held --> expired
+    held --> cancelled
+    dropped --> picked
+    dropped --> returned
+```
 
 Позначення:
 
