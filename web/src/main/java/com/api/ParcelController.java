@@ -2,6 +2,7 @@ package com.api;
 
 import com.api.dto.CreateParcelRequest;
 import com.api.dto.CreateParcelResponse;
+import com.api.dto.ParcelPageResponse;
 import com.service.ParcelService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -37,4 +38,21 @@ public class ParcelController {
                 .header(HttpHeaders.LOCATION, "/v1/parcels/" + response.id())
                 .body(response);
     }
+
+
+    @GetMapping
+    public ResponseEntity<ParcelPageResponse> listParcels(
+            @RequestHeader("X-User-Id") String senderId,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) String cursor
+    ) {
+        ParcelPageResponse response = parcelService.listParcels(
+                senderId,
+                limit,
+                cursor
+        );
+
+        return ResponseEntity.ok(response);
+    }
+
 }

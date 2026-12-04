@@ -2,9 +2,12 @@ package com.service;
 
 import com.api.dto.CreateParcelRequest;
 import com.api.dto.CreateParcelResponse;
+import com.api.dto.ParcelItemResponse;
+import com.api.dto.ParcelPageResponse;
 import com.db.entity.CellEntity;
 import com.db.entity.IdempotencyRequestEntity;
 import com.db.entity.ParcelEntity;
+import com.db.projection.ParcelListRow;
 import com.db.repository.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -27,19 +31,21 @@ public class ParcelService {
     private final ParcelRepository parcelRepository;
     private final IdempotencyRequestRepository idempotencyRequestRepository;
     private final AppUserRepository appUserRepository;
+    private final ParcelCursorCodec parcelCursorCodec;
 
     public ParcelService(CellRepository cellRepository,
                          LockerRepository lockerRepository,
                          ParcelRepository parcelRepository,
                          IdempotencyRequestRepository idempotencyRequestRepository,
-                         AppUserRepository appUserRepository) {
+                         AppUserRepository appUserRepository,
+                         ParcelCursorCodec parcelCursorCodec) {
         this.cellRepository = cellRepository;
         this.lockerRepository = lockerRepository;
         this.parcelRepository = parcelRepository;
         this.idempotencyRequestRepository = idempotencyRequestRepository;
         this.appUserRepository = appUserRepository;
+        this.parcelCursorCodec = parcelCursorCodec;
     }
-
 
     @Transactional
     public CreateParcelResponse createParcel(
@@ -157,6 +163,70 @@ public class ParcelService {
                 expiresAt
         );
     }
+
+    public ParcelPageResponse listParcels(
+            String senderId,
+            int limit,
+            String cursor
+    ) {
+        if (limit < 1 || limit > 50) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "The limit must be between 1 and 50."
+            );
+        }
+
+        List<ParcelListRow> rows;
+
+        if (cursor == null) {
+            rows = parcelRepository.findFirstPage(senderId, limit + 1);
+        } else {
+            ParcelCursor decodedCursor = parcelCursorCodec.decode(cursor);
+
+            rows = parcelRepository.findNextPage(
+                    senderId,
+                    decodedCursor.createdAt(),
+                    decodedCursor.id(),
+                    limit + 1
+            );
+        }
+
+        boolean hasNext = rows.size() > limit;
+
+        if (hasNext) {
+            rows = new java.util.ArrayList<>(rows.subList(0, limit));
+        }
+
+        List<ParcelItemResponse> items = rows.stream()
+                .map(row -> new ParcelItemResponse(
+                        row.getId(),
+                        row.getLockerId(),
+                        row.getCellId(),
+                        row.getRecipientPhone(),
+                        row.getWeightG(),
+                        row.getSize(),
+                        row.getStatus(),
+                        row.getCreatedAt(),
+                        row.getExpiresAt()
+                ))
+                .toList();
+
+        String nextCursor = null;
+
+        if (hasNext) {
+            ParcelListRow lastRow = rows.get(rows.size() - 1);
+
+            nextCursor = parcelCursorCodec.encode(
+                    new ParcelCursor(
+                            lastRow.getCreatedAt(),
+                            lastRow.getId()
+                    )
+            );
+        }
+
+        return new ParcelPageResponse(items, nextCursor);
+    }
+
 
     private String calculateRequestHash(CreateParcelRequest request) {
         String canonicalRequest = String.join("|",
