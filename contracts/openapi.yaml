@@ -197,6 +197,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
               examples:
+                invalidLimit:
+                  summary: Invalid limit
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The limit must be between 1 and 50.
+                    instance: /v1/parcels
                 invalidCursor:
                   summary: Invalid cursor
                   value:
@@ -204,6 +212,23 @@ paths:
                     title: Bad Request
                     status: 400
                     detail: The provided cursor is invalid.
+                    instance: /v1/parcels
+                invalidLimitType:
+                  summary: Non-numeric limit
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The parameter 'limit' has an invalid value.
+                    instance: /v1/parcels
+                missingUserId:
+                  summary: Missing X-User-Id header
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Required header 'X-User-Id' is missing.
+                    instance: /v1/parcels
 
     post:
       tags:
