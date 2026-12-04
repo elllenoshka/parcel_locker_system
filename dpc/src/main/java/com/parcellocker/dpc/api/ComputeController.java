@@ -18,10 +18,10 @@ import java.util.Set;
 @RequestMapping("/v1")
 public class ComputeController {
 
-    private static final int MAX_N = 100_000_000;
+    private static final int MAX_N = 500_000_000;
 
     private static final Set<Integer> ALLOWED_WORKERS =
-            Set.of(1, 2, 4);
+            Set.of(1, 2, 4, 8);
 
     private final ParallelIntegrationService integrationService;
 

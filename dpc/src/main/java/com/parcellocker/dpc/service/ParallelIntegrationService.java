@@ -90,9 +90,13 @@ public class ParallelIntegrationService {
             // Розподіляємо роботу між виконавцями.
             for (int worker = 0; worker < workers; worker++) {
 
-                int from = worker * workUnits / workers;
+                int from = (int) (
+                        (long) worker * workUnits / workers
+                );
 
-                int to = (worker + 1) * workUnits / workers;
+                int to = (int) (
+                        (long) (worker + 1) * workUnits / workers
+                );
 
                 IntegrationTask task = new IntegrationTask(
                         function,

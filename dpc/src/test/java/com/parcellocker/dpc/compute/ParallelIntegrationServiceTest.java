@@ -23,7 +23,7 @@ class ParallelIntegrationServiceTest {
 
         int n = 100_000;
 
-        int[] workersList = {1, 2, 4};
+        int[] workersList = {1, 2, 4, 8};
 
         for (IntegrationMethod method :
                 IntegrationMethod.values()) {
