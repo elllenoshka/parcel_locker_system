@@ -49,7 +49,8 @@
 ## 3.2. Автоматична перевірка OpenAPI
 
 - **Засіб:** Redocly CLI `2.83.0`, стандартні правила `recommended`.
-- **Команда:** `npx --yes @redocly/cli@2.83.0 lint contracts/openapi.yaml` (виконується з кореня репозиторію).
+- **Команда під час перевірки 26.11.2026:** `npx --yes @redocly/cli@2.83.0 lint contracts/openapi.yaml` (тодішній шлях до файлу).
+- **Поточна команда після перенесення:** `npx --yes @redocly/cli@2.83.0 lint web/openapi.yaml`.
 - **Середовище:** GitHub Actions, Node.js 22; конфігурація — [`.github/workflows/openapi-lint.yml`](../../.github/workflows/openapi-lint.yml).
 - **Дата:** 26.11.2026.
 - **Результат:** **успішно (exit code 0); 0 помилок, 2 попередження**.
