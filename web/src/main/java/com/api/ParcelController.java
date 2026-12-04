@@ -2,6 +2,7 @@ package com.api;
 
 import com.api.dto.CreateParcelRequest;
 import com.api.dto.CreateParcelResponse;
+import com.api.dto.ParcelItemResponse;
 import com.api.dto.ParcelPageResponse;
 import com.service.ParcelService;
 import jakarta.validation.Valid;
@@ -52,6 +53,15 @@ public class ParcelController {
                 cursor
         );
 
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<ParcelItemResponse> getParcelById(
+            @RequestHeader("X-User-Id") String senderId,
+            @PathVariable String id
+    ) {
+        ParcelItemResponse response = parcelService.getParcelById(senderId, id);
         return ResponseEntity.ok(response);
     }
 
