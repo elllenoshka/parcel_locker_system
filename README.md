@@ -263,7 +263,7 @@ DPC відповідає за оброблення закладання поси
 |---|---|---|
 | О1.1. Модель предметної області (Ядро) | `README.md`, розділи 2.2–2.8| Описано ролі користувачів, основний сценарій, стани та переходи посилки, інваріанти, предметні сутності, одиниці вимірювання й часові обмеження. Наведено діаграму станів. |
 | О1.2. Схема бази даних (Ядро) | SQL-міграції Web, [`web/src/main/resources/db/migration`](web/src/main/resources/db/migration)| Створено таблиці `locker`, `cell`, `app_user`, `parcel`; визначено первинні та зовнішні ключі, обмеження `CHECK`, унікальність логіна й індекси для активних посилок і пошуку вільних комірок. Додано тестові дані для поштоматів, комірок і користувачів. |
-| О1.3. Контракт API (Ядро) | [`contracts/openapi.yaml`](contracts/openapi.yaml): маршрути Web ЛР1, JSON-приклади, Problem Details, `x-course` | [Redocly CLI, успішна перевірка: 0 помилок, 2 попередження](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881801036); [опис перевірки](results/web-lr1/openapi-check.md). Потребує узгодження `recipientPhone` з БД |
+| О1.3. Контракт API (Ядро) | [`web/openapi.yaml`](web/openapi.yaml): маршрути Web ЛР1, JSON-приклади, Problem Details, `x-course` | [Redocly CLI, успішна перевірка: 0 помилок, 2 попередження](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881801036); [опис перевірки](results/web-lr1/openapi-check.md). Потребує узгодження `recipientPhone` з БД |
 | О1.4. Головна операція (Ядро) | — | — |
 | О1.5. Список із курсором | — | — |
 | О1.6. Система, перевірка живучості й журнал | `web/src/main/java/com/api/HealthController.java`, `RequestLoggingInterceptor.java`, `compose.yaml` | Є `/health`, журнал запитів і nginx з двома Web-серверами; весь пункт ще треба перевірити |
