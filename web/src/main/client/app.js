@@ -136,17 +136,15 @@ form.addEventListener("submit", async (event) => {
         return;
     }
 
-    if (!phone) {
-        showMessage("Вкажіть телефон отримувача.");
-        return;
-    }
-
     const request = {
         lockerId: lockerSelect.value,
-        recipientPhone: phone,
         weightG: weight,
         size: sizeSelect.value
     };
+
+    if (phone) {
+        request.recipientPhone = phone;
+    }
 
     const body = JSON.stringify(request);
 

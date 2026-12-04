@@ -25,6 +25,47 @@
     </section>
 
     <div class="booking">
+        <section id="login-section" aria-labelledby="login-heading">
+            <h2 id="login-heading">Вхід до облікового запису</h2>
+
+            <form id="login-form" method="post">
+                <div class="field">
+                    <label for="login">Логін</label>
+                    <input
+                            id="login"
+                            name="login"
+                            type="text"
+                            autocomplete="username"
+                            required
+                    >
+                </div>
+
+                <div class="field">
+                    <label for="password">Пароль</label>
+                    <input
+                            id="password"
+                            name="password"
+                            type="password"
+                            autocomplete="current-password"
+                            required
+                    >
+                </div>
+
+                <button id="login-button" type="submit" disabled>
+                    Увійти
+                </button>
+            </form>
+
+            <p id="login-message" role="status">
+                Обробник входу ще не підключено.
+            </p>
+        </section>
+
+        <section id="account-section" hidden>
+            <p id="current-user"></p>
+            <button id="logout-button" type="button">Вийти</button>
+        </section>
+
         <form id="reservation-form">
             <div class="field">
                 <label for="locker">Поштомат</label>
@@ -73,7 +114,6 @@
                         type="tel"
                         autocomplete="tel"
                         placeholder="+380501234567"
-                        required
                 >
             </div>
 
