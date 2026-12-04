@@ -26,3 +26,23 @@
 Сирі CSV та запис JFR не включено до текстових протоколів автоматично: їх потрібно зберігати з фактичних запусків, щоб результати можна було повторно перевірити.
 
 Усі три пункти О2.1, О2.3 та О2.4 позначені в методичці як ядро. Тому їх не потрібно додавати до `dpc.items` у кореневому `checks.yaml`; у `checks.yaml` налаштовано лише параметри розрахунку ЛР2.
+
+## Як відтворити запуски
+
+Детальна інструкція з запуску DPC, HTTP-перевірок, benchmark та JFR міститься в [`dpc/README.md`, розділ «Запуск і відтворення перевірок ЛР2`](../../dpc/README.md#запуск-і-відтворення-перевірок-лр2).
+
+Короткий порядок:
+
+```powershell
+mvn -f .\dpc\pom.xml test
+docker compose up -d postgres
+docker compose stop dpc
+```
+
+Після цього для локального експерименту запускається `DpcApplication.java` в IntelliJ IDEA. Для benchmark використовується:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\benchmark-lab2.ps1 -N 300000000 -Repetitions 7 -WarmupRuns 3
+```
+
+Профілювання JFR і HTTP-перевірки О2.1/О2.4 описані у відповідних протоколах та в DPC README.
