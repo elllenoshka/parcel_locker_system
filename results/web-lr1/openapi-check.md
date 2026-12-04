@@ -55,6 +55,7 @@
 - **Дата:** 26.11.2026.
 - **Результат:** **успішно (exit code 0); 0 помилок, 2 попередження**.
 - **Свідчення:** [GitHub Actions, запуск №45881801036](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881801036).
+- **Повторна перевірка після перенесення у `web/` (04.12.2026):** [GitHub Actions, запуск №47326179385](https://github.com/elllenoshka/parcel_locker_system/actions/runs/47326179385) — без помилок, 2 попередження.
 - **Попередження:** `info-license` — у `info` не задана ліцензія; `no-server-example.com` — сервер вказаний як `http://localhost:8080`. Для навчального локального стенда це не блокувало валідацію.
 - **Виправлена помилка:** попередній запуск [№45881720675](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881720675) виявив чотири `security-defined`. Для стану до ЛР3 додано явне `security: []` на рівні контракту; `X-User-Id` залишається навчальним заголовком, а не механізмом автентифікації.
 
