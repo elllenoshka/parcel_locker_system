@@ -4,8 +4,10 @@ import com.db.entity.CellEntity;
 import com.db.projection.LockerFreeCells;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface CellRepository extends JpaRepository<CellEntity, String> {
 
@@ -29,4 +31,29 @@ public interface CellRepository extends JpaRepository<CellEntity, String> {
                         END
             """, nativeQuery = true)
     List<LockerFreeCells> countFreeCellsByLocker(String size);
+
+    @Query(value = """
+        SELECT *
+        FROM cell
+        WHERE locker_id = :lockerId
+          AND status = 'free'
+          AND (
+              (:size = 'S' AND size IN ('S', 'M', 'L'))
+              OR (:size = 'M' AND size IN ('M', 'L'))
+              OR (:size = 'L' AND size = 'L')
+          )
+        ORDER BY
+            CASE size
+                WHEN 'S' THEN 1
+                WHEN 'M' THEN 2
+                WHEN 'L' THEN 3
+            END,
+            id
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+        """, nativeQuery = true)
+    Optional<CellEntity> findAvailableCellForUpdate(
+            @Param("lockerId") String lockerId,
+            @Param("size") String size
+    );
 }
