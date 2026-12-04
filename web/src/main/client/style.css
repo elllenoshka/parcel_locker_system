@@ -159,3 +159,27 @@ button:focus-visible {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+#login-section,
+#account-section {
+    margin-bottom: 40px;
+}
+
+#login-heading {
+    margin: 0 0 24px;
+    font-size: 24px;
+}
+
+#login-message,
+#current-user {
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+#login-message {
+    white-space: pre-wrap;
+}
+
+[hidden] {
+    display: none !important;
+}
