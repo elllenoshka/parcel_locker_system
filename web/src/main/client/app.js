@@ -1,5 +1,4 @@
 const API_BASE_URL = "http://localhost:8080";
-const USER_ID = "u-user-1";
 
 const form = document.querySelector("#reservation-form");
 const lockerSelect = document.querySelector("#locker");
@@ -18,14 +17,20 @@ function showMessage(message) {
 }
 
 async function requestJson(path, options = {}) {
-    const response = await fetch(`${API_BASE_URL}${path}`, options);
-    const text = await response.text();
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        credentials: "include"
+    });
 
+    const text = await response.text();
     let data = null;
 
-    try {
-        data = JSON.parse(text);
-    } catch {
+    if (text.trim()) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            // HTTP-ошибку обработаем ниже, даже если тело не является JSON.
+        }
     }
 
     if (!response.ok) {
@@ -39,7 +44,7 @@ async function requestJson(path, options = {}) {
         throw error;
     }
 
-    if (data === null) {
+    if (response.status !== 204 && data === null) {
         throw new Error("Сервер повернув неочікуваний формат відповіді.");
     }
 
@@ -87,7 +92,7 @@ async function loadLockers() {
         }
 
         lockerSelect.disabled = false;
-        button.disabled = false;
+        updateAuthUI();
 
         showMessage("Оберіть поштомат і заповніть дані посилки.");
     } catch (error) {
@@ -119,6 +124,11 @@ function formatExpiration(value, timeZone) {
 
 form.addEventListener("submit", async (event) => {
     event.preventDefault();
+
+    if (!currentUser || authBusy) {
+        showMessage("Спочатку увійдіть до облікового запису.");
+        return;
+    }
 
     if (submitting || lockerSelect.disabled || !form.reportValidity()) {
         return;
@@ -157,6 +167,8 @@ form.addEventListener("submit", async (event) => {
 
     submitting = true;
 
+    updateAuthUI();
+
     const fields = [lockerSelect, sizeSelect, weightInput, phoneInput];
 
     fields.forEach(field => {
@@ -173,7 +185,6 @@ form.addEventListener("submit", async (event) => {
             headers: {
                 "Content-Type": "application/json",
                 Accept: "application/json, application/problem+json",
-                "X-User-Id": USER_ID,
                 "Idempotency-Key": currentAttempt.key
             },
             body: currentAttempt.body
@@ -208,7 +219,16 @@ form.addEventListener("submit", async (event) => {
             error.status < 500 &&
             error.status !== 408;
 
-        if (confirmedRejection) {
+        if (error.status === 401) {
+            currentUser = null;
+
+            loginMessage.textContent =
+                "Сесія завершилася. Увійдіть знову.";
+
+            showMessage(
+                "Для продовження потрібно знову увійти."
+            );
+        } else if (confirmedRejection) {
             currentAttempt = null;
             showMessage(error.message);
         } else {
@@ -229,9 +249,182 @@ form.addEventListener("submit", async (event) => {
             field.disabled = false;
         });
 
-        button.disabled = false;
+        updateAuthUI();
         button.textContent = "Забронювати комірку";
     }
 });
 
+const loginSection = document.querySelector("#login-section");
+const accountSection = document.querySelector("#account-section");
+const loginForm = document.querySelector("#login-form");
+const loginInput = document.querySelector("#login");
+const passwordInput = document.querySelector("#password");
+const loginButton = document.querySelector("#login-button");
+const logoutButton = document.querySelector("#logout-button");
+const loginMessage = document.querySelector("#login-message");
+const currentUserLabel = document.querySelector("#current-user");
+
+let currentUser = null;
+let authBusy = true;
+
+function updateAuthUI() {
+    const loggedIn = currentUser !== null;
+
+    loginSection.hidden = loggedIn;
+    accountSection.hidden = !loggedIn;
+
+    loginButton.disabled = authBusy || submitting;
+    logoutButton.disabled = authBusy || submitting;
+
+    button.disabled =
+        authBusy ||
+        submitting ||
+        !loggedIn ||
+        lockerSelect.disabled;
+
+    if (loggedIn) {
+        const role = currentUser.role === "staff"
+            ? "персонал"
+            : "користувач";
+
+        currentUserLabel.textContent =
+            `${currentUser.name} (${role})`;
+    } else {
+        currentUserLabel.textContent = "";
+    }
+}
+
+async function getCurrentUser() {
+    const { data } = await requestJson("/v1/me");
+
+    if (
+        typeof data.id !== "string" ||
+        typeof data.login !== "string" ||
+        typeof data.name !== "string" ||
+        !["user", "staff"].includes(data.role)
+    ) {
+        throw new Error("Некоректна відповідь із даними користувача.");
+    }
+
+    return data;
+}
+
+async function checkSession() {
+    authBusy = true;
+    updateAuthUI();
+    loginMessage.textContent = "Перевіряємо сесію…";
+
+    try {
+        currentUser = await getCurrentUser();
+        loginMessage.textContent = "";
+    } catch (error) {
+        currentUser = null;
+
+        if (error.status === 401) {
+            loginMessage.textContent =
+                "Увійдіть, щоб забронювати комірку.";
+        } else if (error.status === 404) {
+            loginMessage.textContent =
+                "Маршрут /v1/me ще недоступний на сервері.";
+        } else {
+            loginMessage.textContent =
+                `Не вдалося перевірити сесію. ${error.message}`;
+        }
+    } finally {
+        authBusy = false;
+        updateAuthUI();
+    }
+}
+
+loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (authBusy || submitting || !loginForm.reportValidity()) {
+        return;
+    }
+
+    const login = loginInput.value.trim();
+
+    if (!login) {
+        loginMessage.textContent = "Вкажіть логін.";
+        return;
+    }
+
+    authBusy = true;
+    updateAuthUI();
+    loginButton.textContent = "Входимо…";
+    loginMessage.textContent = "Перевіряємо дані…";
+
+    try {
+        await requestJson("/v1/auth/login", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json, application/problem+json"
+            },
+            body: JSON.stringify({
+                login,
+                password: passwordInput.value
+            })
+        });
+
+        currentUser = await getCurrentUser();
+
+        loginMessage.textContent = "";
+        showMessage(
+            "Вхід виконано. Можна забронювати комірку."
+        );
+    } catch (error) {
+        if (error.status === 401) {
+            loginMessage.textContent = "Неправильний логін або пароль.";
+        } else if (error.status === 404) {
+            loginMessage.textContent =
+                "Маршрут входу ще недоступний на сервері.";
+        } else {
+            loginMessage.textContent =
+                `Не вдалося завершити вхід. ${error.message}`;
+        }
+    } finally {
+        passwordInput.value = "";
+        authBusy = false;
+        loginButton.textContent = "Увійти";
+        updateAuthUI();
+    }
+});
+
+logoutButton.addEventListener("click", async () => {
+    if (authBusy || submitting) {
+        return;
+    }
+
+    authBusy = true;
+    updateAuthUI();
+    logoutButton.textContent = "Виходимо…";
+
+    try {
+        const { status } = await requestJson("/v1/auth/logout", {
+            method: "POST"
+        });
+
+        if (status !== 204) {
+            throw new Error("Неочікувана відповідь після виходу.");
+        }
+
+        currentUser = null;
+        currentAttempt = null;
+
+        loginMessage.textContent = "Ви вийшли з облікового запису.";
+        showMessage("Увійдіть, щоб забронювати комірку.");
+    } catch (error) {
+        showMessage(
+            `Не вдалося підтвердити вихід. ${error.message}`
+        );
+    } finally {
+        authBusy = false;
+        logoutButton.textContent = "Вийти";
+        updateAuthUI();
+    }
+});
+
 loadLockers();
+checkSession();

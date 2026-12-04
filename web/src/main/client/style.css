@@ -179,3 +179,7 @@ button:focus-visible {
 #login-message {
     white-space: pre-wrap;
 }
+
+[hidden] {
+    display: none !important;
+}
