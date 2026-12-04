@@ -1,0 +1,142 @@
+@baseUrl = http://localhost:8000
+@token = dev-token
+
+### 1. Перевірка працездатності
+GET {{baseUrl}}/health
+
+
+### 2. О2.1: Один виконавець
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 1,
+  "method": "midpoint",
+  "order": "sequential"
+}
+
+
+### 3. О2.1: Два виконавці
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 2,
+  "method": "midpoint",
+  "order": "sequential"
+}
+
+
+### 4. О2.1: Чотири виконавці
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "midpoint",
+  "order": "sequential"
+}
+
+
+### 5. Перевірка методу трапецій
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "trapezoid",
+  "order": "sequential"
+}
+
+
+### 6. Перевірка методу Сімпсона
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "simpson",
+  "order": "sequential"
+}
+
+
+### 7. Негативний тест: непарне n для Сімпсона
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 999,
+  "workers": 4,
+  "method": "simpson",
+  "order": "sequential"
+}
+
+### 8. О2.4: Без синхронізації
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "midpoint",
+  "order": "sequential",
+  "accumulation_mode": "shared_unsafe"
+}
+
+
+### 9. О2.4: З блокуванням
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "midpoint",
+  "order": "sequential",
+  "accumulation_mode": "shared_locked"
+}
+
+
+### 10. О2.4: Локальні суми
+POST {{baseUrl}}/v1/compute
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "a": 0,
+  "b": 14,
+  "n": 100000,
+  "workers": 4,
+  "method": "midpoint",
+  "order": "sequential",
+  "accumulation_mode": "local"
+}

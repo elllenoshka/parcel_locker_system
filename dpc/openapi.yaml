@@ -139,6 +139,127 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/compute:
+    post:
+      operationId: computeIntegral
+      summary: Паралельне чисельне інтегрування (ЛР2, О2.1)
+      description: |
+        Обчислює інтеграл функції lambda(t) = t * (14 - t)
+        на заданому проміжку.
+
+        A = 1, T = 14.
+
+        Використовує пул Java-потоків.
+        order=sequential означає послідовне накопичення
+        локальних сум та їх послідовне об'єднання.
+      x-course: compute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - a
+                - b
+                - n
+                - workers
+                - method
+                - order
+              properties:
+                a:
+                  type: number
+                  minimum: 0
+                  maximum: 14
+                b:
+                  type: number
+                  minimum: 0
+                  maximum: 14
+                n:
+                  type: integer
+                  minimum: 1
+                  maximum: 500000000
+                workers:
+                  type: integer
+                  enum: [ 1, 2, 4, 8 ]
+                method:
+                  type: string
+                  enum:
+                    - midpoint
+                    - trapezoid
+                    - simpson
+                order:
+                  type: string
+                  enum:
+                    - sequential
+                accumulation_mode:
+                  type: string
+                  enum:
+                    - shared_unsafe
+                    - shared_locked
+                    - local
+                  default: local
+            examples:
+              midpoint:
+                value:
+                  a: 0
+                  b: 14
+                  n: 100000
+                  workers: 4
+                  method: midpoint
+                  order: sequential
+      responses:
+        '200':
+          description: Розрахунок виконано успішно
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - value
+                  - reference
+                  - error
+                  - wall_s
+                  - workers
+                  - n
+                  - method
+                  - order
+                  - accumulation_mode
+                properties:
+                  value:
+                    type: number
+                  reference:
+                    type: number
+                  error:
+                    type: number
+                  wall_s:
+                    type: number
+                  workers:
+                    type: integer
+                  n:
+                    type: integer
+                  method:
+                    type: string
+                  order:
+                    type: string
+                  accumulation_mode:
+                    type: string
+                    enum:
+                      - shared_unsafe
+                      - shared_locked
+                      - local
+                  a:
+                    type: number
+                  b:
+                    type: number
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+
+
 components:
   securitySchemes:
     apiToken:
