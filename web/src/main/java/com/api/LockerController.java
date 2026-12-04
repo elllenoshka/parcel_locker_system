@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/v1/lockers")
@@ -22,7 +23,7 @@ public class LockerController {
     }
 
     @GetMapping
-    public List<LockerResponse> getAllLockers(
+    public Map<String,List<LockerResponse>> getAllLockers(
             @RequestParam(required = false) String size) {
         if (size != null && !size.equals("S") && !size.equals("M") && !size.equals("L")) {
             throw new ResponseStatusException(
@@ -30,6 +31,6 @@ public class LockerController {
                     "The request is invalid."
             );
         }
-        return lockerService.getLockersWithFreeCells(size);
+        return Map.of("items", lockerService.getLockersWithFreeCells(size));
     }
 }
