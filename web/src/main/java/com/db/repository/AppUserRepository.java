@@ -1,31 +1,32 @@
+
 package com.db.repository;
 
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.db.entity.AppUserEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Optional;
+
 @Repository
-public class AppUserRepository {
+public interface AppUserRepository
+        extends JpaRepository<AppUserEntity, String> {
 
-    private final JdbcTemplate jdbcTemplate;
+    Optional<AppUserEntity> findByLogin(String login);
 
-    public AppUserRepository(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
-    }
+    boolean existsByIdAndRole(String id, String role);
 
-    public boolean existsUserById(String userId) {
-        Boolean exists = jdbcTemplate.queryForObject(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM app_user
-                    WHERE id = ?
-                      AND role = 'user'
-                )
-                """,
-                Boolean.class,
-                userId
-        );
-
-        return Boolean.TRUE.equals(exists);
-    }
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM app_user
+                WHERE login = :login
+                  AND password_hash = crypt(:password, password_hash)
+            )
+            """, nativeQuery = true)
+    boolean verifyPassword(
+            @Param("login") String login,
+            @Param("password") String password
+    );
 }
