@@ -70,8 +70,9 @@ paths:
           in: query
           required: false
           description: >-
-            Filter lockers by available cell size. When provided, return only
-            lockers with at least one free cell of the requested size.
+            Filter lockers by parcel size. When provided, return only lockers
+            that have at least one free cell suitable for the parcel.
+            A parcel can be placed in a cell of the same or larger size.
           schema:
             type: string
             enum:
@@ -80,7 +81,7 @@ paths:
               - L
           examples:
             medium:
-              summary: Find lockers with available M cells
+              summary: Find lockers with cells suitable for an M-sized parcel
               value: M
       responses:
         '200':
@@ -500,7 +501,6 @@ components:
         - id
         - lockerId
         - cellId
-        - recipientPhone
         - weightG
         - size
         - status
@@ -577,7 +577,6 @@ components:
       additionalProperties: false
       required:
         - lockerId
-        - recipientPhone
         - weightG
         - size
       properties:
@@ -587,6 +586,7 @@ components:
             - locker-0001
         recipientPhone:
           type: string
+          description: Optional recipient phone number.
           examples:
             - '+380501234567'
         weightG:
