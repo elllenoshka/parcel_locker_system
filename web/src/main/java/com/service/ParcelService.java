@@ -227,6 +227,29 @@ public class ParcelService {
         return new ParcelPageResponse(items, nextCursor);
     }
 
+    @Transactional(readOnly = true)
+    public ParcelItemResponse getParcelById(String senderId, String parcelId) {
+
+        ParcelListRow row = parcelRepository
+                .findParcelByIdAndSenderId(parcelId, senderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Parcel not found."
+                ));
+
+        return new ParcelItemResponse(
+                row.getId(),
+                row.getLockerId(),
+                row.getCellId(),
+                row.getRecipientPhone(),
+                row.getWeightG(),
+                row.getSize(),
+                row.getStatus(),
+                row.getCreatedAt(),
+                row.getExpiresAt()
+        );
+    }
+
 
     private String calculateRequestHash(CreateParcelRequest request) {
         String canonicalRequest = String.join("|",

@@ -440,7 +440,7 @@ paths:
                     type: about:blank
                     title: Bad Request
                     status: 400
-                    detail: Invalid parcel identifier.
+                    detail: Parcel not found.
         '404':
           description: Parcel not found or not accessible to the user.
           headers:

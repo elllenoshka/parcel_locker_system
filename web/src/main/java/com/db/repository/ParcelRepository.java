@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
 
@@ -56,5 +57,26 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             @Param("cursorCreatedAt") Instant cursorCreatedAt,
             @Param("cursorId") String cursorId,
             @Param("fetchLimit") int fetchLimit
+    );
+
+    @Query(value = """
+        SELECT
+            p.id AS "id",
+            c.locker_id AS "lockerId",
+            p.cell_id AS "cellId",
+            p.recipient_phone AS "recipientPhone",
+            p.weight_g AS "weightG",
+            p.size AS "size",
+            p.status AS "status",
+            p.created_at AS "createdAt",
+            p.expires_at AS "expiresAt"
+        FROM parcel p
+        JOIN cell c ON c.id = p.cell_id
+        WHERE p.id = :parcelId
+          AND p.sender_id = :senderId
+        """, nativeQuery = true)
+    Optional<ParcelListRow> findParcelByIdAndSenderId(
+            @Param("parcelId") String parcelId,
+            @Param("senderId") String senderId
     );
 }
