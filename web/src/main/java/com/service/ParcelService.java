@@ -54,7 +54,7 @@ public class ParcelService {
             CreateParcelRequest request
     ) {
 
-        if (!appUserRepository.existsUserById(senderId)) {
+        if (!appUserRepository.existsByIdAndRole(senderId, "user")) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Sender not found"
