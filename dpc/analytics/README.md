@@ -55,7 +55,23 @@ java -cp dpc/analytics/target/classes \
 ## Межі готовності за методичкою
 
 - **О4.2 (Ядро):** реалізовано Java Spark DataFrame-з'єднання й групування; **ще потрібно** зв'язати запуск із `POST /v1/reports/main/refresh` та стан/результат із `GET /v1/reports/main` у Spring Boot DPC API.
-- **О4.3 (Ядро):** є незалежний Java-еталон і тест порівняння; **ще потрібно** реалізувати `GET /v1/reports/main/reference` і перевірити наскрізне виконання в Docker.
+- **О4.3 (Ядро):** є незалежний Java-еталон і тест порівняння. Додано `GET /v1/reports/main/reference` до Spring Boot DPC API (`dpc/src/main/java/com/parcellocker/dpc/api/ReferenceReportController.java`); він читає копію тих самих восьми контрольних посилок із ресурсів DPC. **Ще потрібно** перевірити реальний HTTP-запит у запущеному Docker-середовищі та узгодити формат порівняння зі Spark-звітом.
 - О4.1, О4.4, О4.5 не входять у «Ядро»; їх поки не реалізовуємо.
 
 Ця гілка базується на `dpc-lab1`. 
+
+## Перевірка незалежного еталона через DPC API
+
+У гілці додано окремий Java-сервіс і маршрут для О4.3. Команда модульних тестів (із кореня репозиторію):
+
+```bash
+mvn -f dpc/pom.xml -Dtest=ReferenceReportServiceTest test
+```
+
+Коли DPC Spring Boot сервер запущено (локально порт 8000), можна перевірити відповідь:
+
+```bash
+curl -H "Authorization: Bearer dev-token" http://localhost:8000/v1/reports/main/reference
+```
+
+Очікувано: об’єкт із `items` (7 груп), загальна кількість закладань 8, із них видано 6. Дані в `dpc/src/main/resources/reports/` і `dpc/analytics/fixtures/` мають залишатися однаковими — це тимчасові контрольні дані, а не повний історичний набір. **Маршрути запуску й отримання самого Spark-звіту ще не додано.**
