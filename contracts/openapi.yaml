@@ -198,6 +198,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
               examples:
+                invalidLimit:
+                  summary: Invalid limit
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The limit must be between 1 and 50.
+                    instance: /v1/parcels
                 invalidCursor:
                   summary: Invalid cursor
                   value:
@@ -205,6 +213,15 @@ paths:
                     title: Bad Request
                     status: 400
                     detail: The provided cursor is invalid.
+                    instance: /v1/parcels
+                invalidLimitType:
+                  summary: Non-numeric limit
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: The parameter 'limit' has an invalid value.
+                    instance: /v1/parcels
         '401':
           $ref: '#/components/responses/Unauthorized'
     post:
@@ -403,7 +420,7 @@ paths:
                     type: about:blank
                     title: Bad Request
                     status: 400
-                    detail: Invalid parcel identifier.
+                    detail: Parcel not found.
         '404':
           description: Parcel not found or not accessible to the user.
           headers:
