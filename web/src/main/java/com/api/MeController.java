@@ -28,7 +28,7 @@ public class MeController {
         if (userId == null) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Unauthorized."
+                    "A valid session is required."
             );
         }
 

@@ -38,6 +38,7 @@ public class AuthController {
         return ResponseEntity.ok(user);
     }
 
+
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
@@ -45,13 +46,20 @@ public class AuthController {
         if (session == null) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Unauthorized."
+                    "A valid session is required."
             );
         }
 
         session.invalidate();
 
-        return ResponseEntity.noContent().build();
+        return ResponseEntity
+                .noContent()
+                .header(
+                        "Set-Cookie",
+                        "JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+                )
+                .build();
     }
+
 
 }

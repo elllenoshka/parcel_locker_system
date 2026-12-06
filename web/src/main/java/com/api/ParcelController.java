@@ -1,3 +1,4 @@
+
 package com.api;
 
 import com.api.dto.CreateParcelRequest;
@@ -5,13 +6,16 @@ import com.api.dto.CreateParcelResponse;
 import com.api.dto.ParcelItemResponse;
 import com.api.dto.ParcelPageResponse;
 import com.service.ParcelService;
+import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
-
+@Validated
 @RestController
 @RequestMapping("/v1/parcels")
 public class ParcelController {
@@ -24,10 +28,18 @@ public class ParcelController {
 
     @PostMapping
     public ResponseEntity<CreateParcelResponse> createParcel(
-            @RequestHeader("X-User-Id") String senderId,
-            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            HttpSession session,
+            @RequestHeader("Idempotency-Key")
+            @jakarta.validation.constraints.Size(
+                    min = 8,
+                    max = 128,
+                    message = "Idempotency-Key must contain between 8 and 128 characters."
+            )
+            String idempotencyKey,
             @Valid @RequestBody CreateParcelRequest request
     ) {
+        String senderId = getUserId(session);
+
         CreateParcelResponse response = parcelService.createParcel(
                 senderId,
                 idempotencyKey,
@@ -40,13 +52,14 @@ public class ParcelController {
                 .body(response);
     }
 
-
     @GetMapping
     public ResponseEntity<ParcelPageResponse> listParcels(
-            @RequestHeader("X-User-Id") String senderId,
+            HttpSession session,
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(required = false) String cursor
     ) {
+        String senderId = getUserId(session);
+
         ParcelPageResponse response = parcelService.listParcels(
                 senderId,
                 limit,
@@ -58,11 +71,25 @@ public class ParcelController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ParcelItemResponse> getParcelById(
-            @RequestHeader("X-User-Id") String senderId,
+            HttpSession session,
             @PathVariable String id
     ) {
+        String senderId = getUserId(session);
+
         ParcelItemResponse response = parcelService.getParcelById(senderId, id);
         return ResponseEntity.ok(response);
     }
 
+    private String getUserId(HttpSession session) {
+        String userId = (String) session.getAttribute("userId");
+
+        if (userId == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "A valid session is required."
+            );
+        }
+
+        return userId;
+    }
 }
