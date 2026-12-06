@@ -231,7 +231,6 @@ paths:
       description: 'Creates a parcel and reserves the smallest suitable free cell (S, M, or L) in the
         selected locker. The reservation expires after 24 hours. Parcel creation and cell reservation
         are performed atomically in one transaction.
-
         '
       operationId: createParcel
       x-course: main
@@ -362,9 +361,52 @@ paths:
                 invalidWeight:
                   value:
                     type: about:blank
-                    title: Unprocessable Content
+                    title: Unprocessable Entity
                     status: 422
                     detail: Parcel weight must be greater than zero.
+                    instance: /v1/parcels
+                idempotencyKeyConflict:
+                  summary: Same idempotency key used with a different request
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Idempotency-Key was used with a different request
+                    instance: /v1/parcels
+                unknownProperty:
+                  summary: Request contains an unknown property
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Request body has an invalid structure.
+                    instance: /v1/parcels
+                invalidSize:
+                  summary: Parcel size is not supported
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail:
+                      Parcel size must be one of: S, M, L.
+                    instance: /v1/parcels
+                invalidLockerId:
+                  summary: Locker ID is blank
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Locker ID must not be blank.
+                    instance: /v1/parcels
+
+                emptySize:
+                  summary: Parcel size is blank
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Parcel size must not be blank.
+                    instance: /v1/parcels
         '401':
           $ref: '#/components/responses/Unauthorized'
   /v1/parcels/{id}:
@@ -405,22 +447,6 @@ paths:
                     status: held
                     createdAt: '2026-11-20T10:00:00Z'
                     expiresAt: '2026-11-21T10:00:00Z'
-        '400':
-          description: Invalid parcel identifier.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-              examples:
-                invalidId:
-                  value:
-                    type: about:blank
-                    title: Bad Request
-                    status: 400
-                    detail: Parcel not found.
         '404':
           description: Parcel not found or not accessible to the user.
           headers:
@@ -454,6 +480,9 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/LoginRequest'
+            example:
+              login: user1
+              password: user-pass
       responses:
         '200':
           description: Login successful. Server creates a session and sets its cookie.
@@ -614,7 +643,9 @@ components:
           examples:
             - cell-001
         recipientPhone:
-          type: string
+          type:
+            - string
+            - "null"
           examples:
             - '+380501234567'
         weightG:
@@ -677,7 +708,9 @@ components:
           examples:
             - locker-0001
         recipientPhone:
-          type: string
+          type:
+            - string
+            - "null"
           description: Optional recipient phone number.
           examples:
             - '+380501234567'
