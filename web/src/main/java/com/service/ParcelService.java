@@ -86,7 +86,7 @@ public class ParcelService {
 
             if (!existing.getRequestHash().equals(requestHash)) {
                 throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
+                        HttpStatus.UNPROCESSABLE_ENTITY,
                         "Idempotency-Key was used with a different request"
                 );
             }
