@@ -6,11 +6,14 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 
 public record CreateParcelRequest(
-        @NotBlank
+        @NotBlank(message = "Locker ID must not be blank.")
         String lockerId,
 
-        @NotBlank
-        @Pattern(regexp = "[SML]")
+        @NotBlank(message = "Parcel size must not be blank.")
+        @Pattern(
+                regexp = "[SML]",
+                message = "Parcel size must be one of: S, M, L."
+        )
         String size,
 
         @JsonProperty("weightG")
