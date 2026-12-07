@@ -456,11 +456,11 @@ paths:
               $ref: '#/components/schemas/LoginRequest'
             examples:
               normal:
-                summary: Формат запиту входу
-                description: Вигадані дані для документації; не є обліковими даними для входу.
+                summary: Login request example
+                description: Made up credentials for the documentation only.
                 value:
-                  login: example-user
-                  password: replace-with-your-password
+                  login: user-example
+                  password: '1234'
       responses:
         '200':
           description: Login successful. Server creates a session and sets its cookie.
