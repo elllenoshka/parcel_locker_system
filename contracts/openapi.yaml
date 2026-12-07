@@ -454,6 +454,13 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/LoginRequest'
+            examples:
+              normal:
+                summary: Формат запиту входу
+                description: Вигадані дані для документації; не є обліковими даними для входу.
+                value:
+                  login: example-user
+                  password: replace-with-your-password
       responses:
         '200':
           description: Login successful. Server creates a session and sets its cookie.
