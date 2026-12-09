@@ -24,7 +24,7 @@
 - Постнікова Олена ([@elllenoshka](https://github.com/elllenoshka))
 - Мирошниченко Владислав ([@vladmyroshnychenko](https://github.com/vladmyroshnychenko))
 - Чех Ірина ([@irina-chekhkh](https://github.com/irina-chekhkh))
-- Мелєщук Єлізавета ([@Yely-sis](https://github.com/Yely-sis))
+- Мелєщук Єлізавета ([@Yely-sis](https://github.com/Yely-sis)),([@MamaUtka](https://github.com/MamaUtka))
 
 ## 2. Проєкт
 
