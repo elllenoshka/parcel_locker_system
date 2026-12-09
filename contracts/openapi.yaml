@@ -308,7 +308,7 @@ paths:
                     detail: The specified locker was not found.
                     instance: /v1/parcels
         '409':
-          description: No suitable free cell is available.
+          description: Conflict. The request cannot be completed because a suitable free cell is unavailable or the same Idempotency-Key is currently being processed.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -318,11 +318,20 @@ paths:
                 $ref: '#/components/schemas/Problem'
               examples:
                 noFreeCell:
+                  summary: No suitable free cell
                   value:
                     type: about:blank
                     title: Conflict
                     status: 409
                     detail: No suitable free cell is available in this locker.
+                    instance: /v1/parcels
+                idempotencyInProgress:
+                  summary: Idempotency request is still processing
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: A request with this Idempotency-Key is still processing.
                     instance: /v1/parcels
         '422':
           description: Request data is syntactically valid but semantically invalid.

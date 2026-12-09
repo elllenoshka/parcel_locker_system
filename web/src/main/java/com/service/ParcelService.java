@@ -19,6 +19,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -26,28 +27,28 @@ import java.util.UUID;
 @Service
 public class ParcelService {
 
-    private final CellRepository cellRepository;
     private final LockerRepository lockerRepository;
     private final ParcelRepository parcelRepository;
-    private final IdempotencyRequestRepository idempotencyRequestRepository;
     private final AppUserRepository appUserRepository;
     private final ParcelCursorCodec parcelCursorCodec;
+    private final IdempotencyService idempotencyService;
+    private final ParcelCreationService parcelCreationService;
 
-    public ParcelService(CellRepository cellRepository,
-                         LockerRepository lockerRepository,
+    public ParcelService(LockerRepository lockerRepository,
                          ParcelRepository parcelRepository,
-                         IdempotencyRequestRepository idempotencyRequestRepository,
                          AppUserRepository appUserRepository,
-                         ParcelCursorCodec parcelCursorCodec) {
-        this.cellRepository = cellRepository;
+                         ParcelCursorCodec parcelCursorCodec,
+                         IdempotencyService idempotencyService,
+                         ParcelCreationService parcelCreationService) {
         this.lockerRepository = lockerRepository;
         this.parcelRepository = parcelRepository;
-        this.idempotencyRequestRepository = idempotencyRequestRepository;
         this.appUserRepository = appUserRepository;
         this.parcelCursorCodec = parcelCursorCodec;
+        this.idempotencyService = idempotencyService;
+        this.parcelCreationService = parcelCreationService;
     }
 
-    @Transactional
+
     public CreateParcelResponse createParcel(
             String senderId,
             String idempotencyKey,
@@ -70,98 +71,59 @@ public class ParcelService {
 
         String requestHash = calculateRequestHash(request);
 
-        int inserted = idempotencyRequestRepository.insertIfAbsent(
-                senderId,
-                idempotencyKey,
-                requestHash
-        );
+        IdempotencyService.RegistrationResult registration =
+                idempotencyService.registerOrGet(
+                        senderId,
+                        idempotencyKey,
+                        requestHash
+                );
 
-        if (inserted == 0) {
-            IdempotencyRequestEntity existing =
-                    idempotencyRequestRepository
-                            .findBySenderIdAndIdempotencyKey(senderId, idempotencyKey)
-                            .orElseThrow(() -> new IllegalStateException(
-                                    "Idempotency record was not found"
-                            ));
+        IdempotencyRequestEntity existing = registration.entity();
 
-            if (!existing.getRequestHash().equals(requestHash)) {
+        if (!registration.created()) {
+
+            if ("IN_PROGRESS".equals(existing.getStatus())) {
                 throw new ResponseStatusException(
-                        HttpStatus.UNPROCESSABLE_ENTITY,
-                        "Idempotency-Key was used with a different request"
+                        HttpStatus.CONFLICT,
+                        "A request with this Idempotency-Key is still processing."
                 );
             }
 
-            if (existing.getParcelId() == null) {
-                throw new IllegalStateException(
-                        "Idempotency record has no associated parcel"
-                );
-            }
+            if ("COMPLETED".equals(existing.getStatus())) {
 
-            ParcelEntity existingParcel = parcelRepository.findById(existing.getParcelId())
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Parcel associated with idempotency key was not found"
-                    ));
-
-            return new CreateParcelResponse(
-                    existingParcel.getId(),
-                    existingParcel.getCellId(),
-                    existingParcel.getStatus(),
-                    existingParcel.getCreatedAt(),
-                    existingParcel.getExpiresAt()
-            );
-        }
-
-        CellEntity cell = cellRepository.findAvailableCellForUpdate(
-                request.lockerId(),
-                request.size()
-        ).orElseThrow(() -> new ResponseStatusException(
-                HttpStatus.CONFLICT,
-                "No suitable free cell is available in this locker."
-        ));
-
-        cell.setStatus("reserved");
-        cell.setVersion(cell.getVersion() + 1);
-
-        cellRepository.save(cell);
-
-        Instant createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        Instant expiresAt = createdAt.plus(24, ChronoUnit.HOURS);
-
-        String parcelId = UUID.randomUUID().toString();
-
-        ParcelEntity parcel = new ParcelEntity();
-
-        parcel.setId(parcelId);
-        parcel.setSenderId(senderId);
-        parcel.setRecipientPhone(request.recipientPhone());
-        parcel.setWeightG(request.weight());
-        parcel.setSize(request.size());
-        parcel.setCellId(cell.getId());
-        parcel.setStatus("held");
-        parcel.setVersion(1L);
-        parcel.setCreatedAt(createdAt);
-        parcel.setExpiresAt(expiresAt);
-
-        parcelRepository.save(parcel);
-
-        IdempotencyRequestEntity idempotencyRequest =
-                idempotencyRequestRepository
-                        .findBySenderIdAndIdempotencyKey(senderId, idempotencyKey)
+                ParcelEntity existingParcel = parcelRepository
+                        .findById(existing.getParcelId())
                         .orElseThrow(() -> new IllegalStateException(
-                                "Idempotency record was not found"
+                                "Parcel associated with idempotency key was not found"
                         ));
 
-        idempotencyRequest.setParcelId(parcelId);
+                return new CreateParcelResponse(
+                        existingParcel.getId(),
+                        existingParcel.getCellId(),
+                        existingParcel.getStatus(),
+                        existingParcel.getCreatedAt(),
+                        existingParcel.getExpiresAt()
+                );
+            }
 
-        idempotencyRequestRepository.save(idempotencyRequest);
+            if ("FAILED".equals(existing.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "The previous request failed. Use a new Idempotency-Key."
+                );
+            }
+        }
 
-        return new CreateParcelResponse(
-                parcelId,
-                cell.getId(),
-                "held",
-                createdAt,
-                expiresAt
-        );
+        try {
+            return parcelCreationService.create(
+                    senderId,
+                    request,
+                    existing
+            );
+        } catch (RuntimeException e) {
+            idempotencyService.markFailed(senderId, idempotencyKey);
+            throw e;
+        }
     }
 
     public ParcelPageResponse listParcels(
@@ -194,7 +156,7 @@ public class ParcelService {
         boolean hasNext = rows.size() > limit;
 
         if (hasNext) {
-            rows = new java.util.ArrayList<>(rows.subList(0, limit));
+            rows = new ArrayList<>(rows.subList(0, limit));
         }
 
         List<ParcelItemResponse> items = rows.stream()
