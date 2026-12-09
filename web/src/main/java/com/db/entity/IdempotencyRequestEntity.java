@@ -29,6 +29,9 @@ public class IdempotencyRequestEntity {
     @Column(name = "parcel_id")
     private String parcelId;
 
+    @Column(name = "status", nullable = false, length = 20)
+    private String status;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -73,6 +76,14 @@ public class IdempotencyRequestEntity {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
     }
 
     public static class IdempotencyRequestId implements Serializable {

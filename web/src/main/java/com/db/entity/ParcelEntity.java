@@ -45,6 +45,19 @@ public class ParcelEntity {
     public ParcelEntity() {
     }
 
+    public ParcelEntity(String id, String senderId, String recipientPhone, Integer weightG, String size, String cellId, String status, Long version, Instant createdAt, Instant expiresAt) {
+        this.id = id;
+        this.senderId = senderId;
+        this.recipientPhone = recipientPhone;
+        this.weightG = weightG;
+        this.size = size;
+        this.cellId = cellId;
+        this.status = status;
+        this.version = version;
+        this.createdAt = createdAt;
+        this.expiresAt = expiresAt;
+    }
+
     public String getId() {
         return id;
     }
