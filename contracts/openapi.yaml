@@ -23,7 +23,7 @@ servers:
   - url: http://localhost:8080
     description: Local development server
 security:
-  - sessionCookie: []
+  - sessionCookie: [ ]
 tags:
   - name: Health
     description: Service health check
@@ -38,61 +38,43 @@ paths:
     get:
       tags:
         - Health
-      summary: Check if the process is alive
-      operationId: getHealth
-      security: []
+      summary: Check application health
+      operationId: health
+      security: [ ]
       responses:
         '200':
-          description: The process is alive.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
+          description: Application is running.
           content:
             application/json:
               schema:
                 type: object
+                required:
+                  - status
                 properties:
                   status:
                     type: string
-                    examples:
-                      - UP
-              examples:
-                healthy:
-                  value:
-                    status: UP
-        '400':
-          description: Bad request.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
+                    example: UP
+              example:
+                status: UP
   /v1/lockers:
     get:
       tags:
         - Lockers
-      summary: Get lockers with available cells
-      description: Returns lockers and the number of free cells for each size.
+      summary: Get lockers
+      description: Returns a list of parcel lockers and the number of available cells by size.
       operationId: getLockers
+      security: [ ]
       parameters:
         - name: size
           in: query
           required: false
-          description: Filter lockers by parcel size. When provided, return only lockers that have at least
-            one free cell suitable for the parcel. A parcel can be placed in a cell of the same or larger
-            size.
+          description: Filter lockers by available cell size.
           schema:
             type: string
             enum:
               - S
               - M
               - L
-          examples:
-            medium:
-              summary: Find lockers with cells suitable for an M-sized parcel
-              value: M
       responses:
         '200':
           description: List of lockers retrieved successfully.
@@ -103,28 +85,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LockerListResponse'
-              examples:
-                availableLockers:
-                  summary: Lockers with available cells
-                  value:
-                    items:
-                      - id: locker-0001
-                        address: Sumskaya 150
-                        tz: Europe/Kyiv
-                        freeCells:
-                          S: 5
-                          M: 3
-                          L: 2
         '400':
-          description: Bad request.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
+          description: Invalid request parameters.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-      security: []
+              example:
+                type: about:blank
+                title: Bad Request
+                status: 400
+                detail: The request is invalid.
+                instance: /v1/lockers
   /v1/parcels:
     get:
       tags:
@@ -148,7 +120,8 @@ paths:
           required: false
           description: Opaque cursor returned by the previous page.
           schema:
-            type: string
+            type:
+              - string
       responses:
         '200':
           description: Parcel page retrieved successfully.
@@ -316,6 +289,7 @@ paths:
                     title: Bad Request
                     status: 400
                     detail: Request body contains invalid JSON.
+                    instance: /v1/parcels
         '404':
           description: Locker or referenced resource not found.
           headers:
@@ -332,6 +306,7 @@ paths:
                     title: Not Found
                     status: 404
                     detail: The specified locker was not found.
+                    instance: /v1/parcels
         '409':
           description: No suitable free cell is available.
           headers:
@@ -348,6 +323,7 @@ paths:
                     title: Conflict
                     status: 409
                     detail: No suitable free cell is available in this locker.
+                    instance: /v1/parcels
         '422':
           description: Request data is syntactically valid but semantically invalid.
           headers:
@@ -456,13 +432,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-              examples:
-                notFound:
-                  value:
-                    type: about:blank
-                    title: Not Found
-                    status: 404
-                    detail: Parcel not found.
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Parcel not found.
+                instance: /v1/parcels/00000000-0000-0000-0000-000000000000
         '401':
           $ref: '#/components/responses/Unauthorized'
   /v1/auth/login:
@@ -471,7 +446,7 @@ paths:
         - Auth
       summary: Log in and create a server session
       operationId: login
-      security: []
+      security: [ ]
       description: Checks login and password on the server. Incorrect login and incorrect password produce
         the same generic 401 response.
       requestBody:
@@ -519,6 +494,7 @@ paths:
                 title: Unauthorized
                 status: 401
                 detail: Incorrect login or password.
+                instance: /v1/auth/login
   /v1/me:
     get:
       tags:
@@ -552,11 +528,12 @@ paths:
           description: Session invalidated and cookie expired.
           headers:
             Set-Cookie:
-              description: Expire the cookie using the same name and path as at login. Add Secure over
-                HTTPS.
+              description: >-
+                Expires the JSESSIONID session cookie.
+                HttpOnly is required. SameSite=Lax.
               schema:
                 type: string
-              example: JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+                example: 'JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
         '401':
           $ref: '#/components/responses/Unauthorized'
 components:
@@ -844,3 +821,4 @@ components:
                 title: Unauthorized
                 status: 401
                 detail: A valid session is required.
+                instance: /v1/*
