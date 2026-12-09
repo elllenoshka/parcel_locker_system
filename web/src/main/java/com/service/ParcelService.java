@@ -1,14 +1,12 @@
+
 package com.service;
 
 import com.api.dto.CreateParcelRequest;
 import com.api.dto.CreateParcelResponse;
 import com.api.dto.ParcelItemResponse;
 import com.api.dto.ParcelPageResponse;
-import com.db.entity.CellEntity;
-import com.db.entity.IdempotencyRequestEntity;
-import com.db.entity.ParcelEntity;
 import com.db.projection.ParcelListRow;
-import com.db.repository.*;
+import com.db.repository.ParcelRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,113 +15,47 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.UUID;
 
 @Service
 public class ParcelService {
 
-    private final LockerRepository lockerRepository;
     private final ParcelRepository parcelRepository;
-    private final AppUserRepository appUserRepository;
     private final ParcelCursorCodec parcelCursorCodec;
-    private final IdempotencyService idempotencyService;
     private final ParcelCreationService parcelCreationService;
 
-    public ParcelService(LockerRepository lockerRepository,
-                         ParcelRepository parcelRepository,
-                         AppUserRepository appUserRepository,
-                         ParcelCursorCodec parcelCursorCodec,
-                         IdempotencyService idempotencyService,
-                         ParcelCreationService parcelCreationService) {
-        this.lockerRepository = lockerRepository;
+    public ParcelService(
+            ParcelRepository parcelRepository,
+            ParcelCursorCodec parcelCursorCodec,
+            ParcelCreationService parcelCreationService
+    ) {
         this.parcelRepository = parcelRepository;
-        this.appUserRepository = appUserRepository;
         this.parcelCursorCodec = parcelCursorCodec;
-        this.idempotencyService = idempotencyService;
         this.parcelCreationService = parcelCreationService;
     }
-
 
     public CreateParcelResponse createParcel(
             String senderId,
             String idempotencyKey,
             CreateParcelRequest request
     ) {
-
-        if (!appUserRepository.existsByIdAndRole(senderId, "user")) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Sender not found"
-            );
-        }
-
-        if (!lockerRepository.existsById(request.lockerId())) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "The specified locker was not found."
+                    HttpStatus.BAD_REQUEST,
+                    "Idempotency-Key header is required."
             );
         }
 
         String requestHash = calculateRequestHash(request);
 
-        IdempotencyService.RegistrationResult registration =
-                idempotencyService.registerOrGet(
-                        senderId,
-                        idempotencyKey,
-                        requestHash
-                );
-
-        IdempotencyRequestEntity existing = registration.entity();
-
-        if (!registration.created()) {
-
-            if ("IN_PROGRESS".equals(existing.getStatus())) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "A request with this Idempotency-Key is still processing."
-                );
-            }
-
-            if ("COMPLETED".equals(existing.getStatus())) {
-
-                ParcelEntity existingParcel = parcelRepository
-                        .findById(existing.getParcelId())
-                        .orElseThrow(() -> new IllegalStateException(
-                                "Parcel associated with idempotency key was not found"
-                        ));
-
-                return new CreateParcelResponse(
-                        existingParcel.getId(),
-                        existingParcel.getCellId(),
-                        existingParcel.getStatus(),
-                        existingParcel.getCreatedAt(),
-                        existingParcel.getExpiresAt()
-                );
-            }
-
-            if ("FAILED".equals(existing.getStatus())) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "The previous request failed. Use a new Idempotency-Key."
-                );
-            }
-        }
-
-        try {
-            return parcelCreationService.create(
-                    senderId,
-                    request,
-                    existing
-            );
-        } catch (RuntimeException e) {
-            idempotencyService.markFailed(senderId, idempotencyKey);
-            throw e;
-        }
+        return parcelCreationService.createIdempotently(
+                senderId,
+                idempotencyKey,
+                requestHash,
+                request
+        );
     }
 
     public ParcelPageResponse listParcels(
@@ -190,8 +122,10 @@ public class ParcelService {
     }
 
     @Transactional(readOnly = true)
-    public ParcelItemResponse getParcelById(String senderId, String parcelId) {
-
+    public ParcelItemResponse getParcelById(
+            String senderId,
+            String parcelId
+    ) {
         ParcelListRow row = parcelRepository
                 .findParcelByIdAndSenderId(parcelId, senderId)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -212,13 +146,15 @@ public class ParcelService {
         );
     }
 
-
     private String calculateRequestHash(CreateParcelRequest request) {
-        String canonicalRequest = String.join("|",
+        String canonicalRequest = String.join(
+                "|",
                 request.lockerId(),
                 request.size(),
                 String.valueOf(request.weight()),
-                request.recipientPhone() == null ? "" : request.recipientPhone()
+                request.recipientPhone() == null
+                        ? ""
+                        : request.recipientPhone()
         );
 
         try {
@@ -231,8 +167,9 @@ public class ParcelService {
             return HexFormat.of().formatHex(hash);
 
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm is unavailable", e);
+            throw new IllegalStateException(
+                    "SHA-256 algorithm is unavailable", e
+            );
         }
     }
-
 }
