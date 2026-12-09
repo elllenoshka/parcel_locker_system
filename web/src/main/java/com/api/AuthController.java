@@ -54,10 +54,6 @@ public class AuthController {
 
         return ResponseEntity
                 .noContent()
-                .header(
-                        "Set-Cookie",
-                        "JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
-                )
                 .build();
     }
 
