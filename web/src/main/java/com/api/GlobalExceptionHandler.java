@@ -1,6 +1,8 @@
 
 package com.api;
 
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -47,6 +49,13 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleUnreadableMessage(
             HttpMessageNotReadableException ex
     ) {
+        if (ex.getMostSpecificCause() instanceof MismatchedInputException) {
+            return ProblemDetail.forStatusAndDetail(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Request body has an invalid structure."
+            );
+        }
+
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
                 "Request body contains invalid JSON."
@@ -73,6 +82,22 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
                 "Required header '" + ex.getHeaderName() + "' is missing."
+        );
+    }
+
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail handleConstraintViolation(
+            ConstraintViolationException ex
+    ) {
+        String detail = ex.getConstraintViolations().stream()
+                .map(violation -> violation.getMessage())
+                .findFirst()
+                .orElse("Request validation failed.");
+
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                detail
         );
     }
 }

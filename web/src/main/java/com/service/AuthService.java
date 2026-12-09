@@ -24,7 +24,7 @@ public class AuthService {
                 .findByLogin(request.login())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
-                        "Invalid login or password."
+                        "Incorrect login or password."
                 ));
 
         if (!appUserRepository.verifyPassword(
@@ -33,7 +33,7 @@ public class AuthService {
         )) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
-                    "Invalid login or password."
+                    "Incorrect login or password."
             );
         }
 

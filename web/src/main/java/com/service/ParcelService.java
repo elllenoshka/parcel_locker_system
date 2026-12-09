@@ -86,7 +86,7 @@ public class ParcelService {
 
             if (!existing.getRequestHash().equals(requestHash)) {
                 throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
+                        HttpStatus.UNPROCESSABLE_ENTITY,
                         "Idempotency-Key was used with a different request"
                 );
             }
@@ -124,7 +124,7 @@ public class ParcelService {
 
         cellRepository.save(cell);
 
-        Instant createdAt = Instant.now();
+        Instant createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Instant expiresAt = createdAt.plus(24, ChronoUnit.HOURS);
 
         String parcelId = UUID.randomUUID().toString();
@@ -214,7 +214,7 @@ public class ParcelService {
         String nextCursor = null;
 
         if (hasNext) {
-            ParcelListRow lastRow = rows.get(rows.size() - 1);
+            ParcelListRow lastRow = rows.getLast();
 
             nextCursor = parcelCursorCodec.encode(
                     new ParcelCursor(

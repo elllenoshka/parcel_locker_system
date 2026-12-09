@@ -9,3 +9,13 @@ spring:
     hibernate:
       ddl-auto: none
     show-sql: true
+
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+
+  session:
+    store-type: jdbc
+    jdbc:
+      initialize-schema: never
+    timeout: 24h
