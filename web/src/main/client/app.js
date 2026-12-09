@@ -416,9 +416,19 @@ logoutButton.addEventListener("click", async () => {
         loginMessage.textContent = "Ви вийшли з облікового запису.";
         showMessage("Увійдіть, щоб забронювати комірку.");
     } catch (error) {
-        showMessage(
-            `Не вдалося підтвердити вихід. ${error.message}`
-        );
+        if (error.status === 401) {
+            currentUser = null;
+            currentAttempt = null;
+
+            loginMessage.textContent =
+                "Сесія завершилася. Увійдіть знову.";
+
+            showMessage("Увійдіть, щоб забронювати комірку.");
+        } else {
+            showMessage(
+                `Не вдалося підтвердити вихід. ${error.message}`
+            );
+        }
     } finally {
         authBusy = false;
         logoutButton.textContent = "Вийти";
