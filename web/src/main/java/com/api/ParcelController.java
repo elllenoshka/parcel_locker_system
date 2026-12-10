@@ -22,6 +22,7 @@ public class ParcelController {
 
     private final ParcelService parcelService;
 
+
     public ParcelController(ParcelService parcelService) {
         this.parcelService = parcelService;
     }
@@ -36,7 +37,11 @@ public class ParcelController {
                     message = "Idempotency-Key must contain between 8 and 128 characters."
             )
             String idempotencyKey,
-            @Valid @RequestBody CreateParcelRequest request
+            @Valid @RequestBody CreateParcelRequest request,
+            @RequestHeader(
+                    name = "X-Test-Fail-After-Commit",
+                    required = false
+            ) Boolean failAfterCommit
     ) {
         String senderId = getUserId(session);
 
@@ -45,6 +50,10 @@ public class ParcelController {
                 idempotencyKey,
                 request
         );
+
+        if (Boolean.TRUE.equals(failAfterCommit)) {
+            Runtime.getRuntime().halt(137);
+        }
 
         return ResponseEntity
                 .status(HttpStatus.CREATED)

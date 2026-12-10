@@ -125,13 +125,6 @@ public class ParcelCreationService {
 
         idempotencyRequestRepository.save(idempotencyRequest);
 
-        try {
-            Thread.sleep(3000);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Request processing was interrupted.", e);
-        }
-
         CellEntity cell = cellRepository
                 .findAvailableCellForUpdate(
                         request.lockerId(),
