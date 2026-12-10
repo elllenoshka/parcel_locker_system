@@ -1,3 +1,4 @@
+
 package com.db.entity;
 
 import jakarta.persistence.Column;
@@ -5,6 +6,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.io.Serializable;
 import java.time.Instant;
@@ -20,6 +23,10 @@ public class IdempotencyRequestEntity {
     private String senderId;
 
     @Id
+    @Column(name = "operation", nullable = false)
+    private String operation;
+
+    @Id
     @Column(name = "idempotency_key", nullable = false)
     private String idempotencyKey;
 
@@ -32,8 +39,15 @@ public class IdempotencyRequestEntity {
     @Column(name = "status", nullable = false, length = 20)
     private String status;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "response", columnDefinition = "jsonb")
+    private String response;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    @Column(name = "expires_at", nullable = false)
+    private Instant expiresAt;
 
     public IdempotencyRequestEntity() {
     }
@@ -44,6 +58,14 @@ public class IdempotencyRequestEntity {
 
     public void setSenderId(String senderId) {
         this.senderId = senderId;
+    }
+
+    public String getOperation() {
+        return operation;
+    }
+
+    public void setOperation(String operation) {
+        this.operation = operation;
     }
 
     public String getIdempotencyKey() {
@@ -70,14 +92,6 @@ public class IdempotencyRequestEntity {
         this.parcelId = parcelId;
     }
 
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(Instant createdAt) {
-        this.createdAt = createdAt;
-    }
-
     public String getStatus() {
         return status;
     }
@@ -86,16 +100,46 @@ public class IdempotencyRequestEntity {
         this.status = status;
     }
 
+    public String getResponse() {
+        return response;
+    }
+
+    public void setResponse(String response) {
+        this.response = response;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
     public static class IdempotencyRequestId implements Serializable {
 
         private String senderId;
+        private String operation;
         private String idempotencyKey;
 
         public IdempotencyRequestId() {
         }
 
-        public IdempotencyRequestId(String senderId, String idempotencyKey) {
+        public IdempotencyRequestId(
+                String senderId,
+                String operation,
+                String idempotencyKey
+        ) {
             this.senderId = senderId;
+            this.operation = operation;
             this.idempotencyKey = idempotencyKey;
         }
 
@@ -103,13 +147,15 @@ public class IdempotencyRequestEntity {
         public boolean equals(Object object) {
             if (this == object) return true;
             if (!(object instanceof IdempotencyRequestId that)) return false;
+
             return Objects.equals(senderId, that.senderId)
+                    && Objects.equals(operation, that.operation)
                     && Objects.equals(idempotencyKey, that.idempotencyKey);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(senderId, idempotencyKey);
+            return Objects.hash(senderId, operation, idempotencyKey);
         }
     }
 }
