@@ -219,6 +219,15 @@ paths:
           examples:
             reservation:
               value: reserve-20261126-001
+        - name: X-Test-Fail-After-Commit
+          in: header
+          required: false
+          description: >
+            Test-only header. When set to true, the application terminates
+            after the database transaction commits but before sending the response.
+          schema:
+            type: boolean
+          example: true
       requestBody:
         required: true
         content:
@@ -372,8 +381,7 @@ paths:
                     type: about:blank
                     title: Unprocessable Entity
                     status: 422
-                    detail:
-                      Parcel size must be one of: S, M, L.
+                    detail: 'Parcel size must be one of: S, M, L.'
                     instance: /v1/parcels
                 invalidLockerId:
                   summary: Locker ID is blank
@@ -394,6 +402,30 @@ paths:
                     instance: /v1/parcels
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '502':
+          description: >
+            Bad Gateway. The upstream application terminated before returning
+            a response. The database transaction may already have been committed.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+
+          content:
+            text/html:
+              schema:
+                type: string
+              example: |
+                <html>
+                <head>
+                    <title>502 Bad Gateway</title>
+                </head>
+                <body>
+                    <center><h1>502 Bad Gateway</h1></center>
+                    <hr>
+                    <center>nginx/1.27.5</center>
+                </body>
+                </html>
+
   /v1/parcels/{id}:
     get:
       tags:
