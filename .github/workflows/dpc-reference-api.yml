@@ -31,4 +31,4 @@ jobs:
           cache: maven
           cache-dependency-path: dpc/pom.xml
       - name: Run reference unit tests
-        run: mvn -B -ntp -f dpc/pom.xml -Dtest=ReferenceReportServiceTest test
+        run: mvn -B -ntp -f dpc/pom.xml -Dtest=ReferenceReportServiceTest,BatchReportControllerTest test
