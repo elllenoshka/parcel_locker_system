@@ -24,5 +24,15 @@ dpc:
   # О1.1–О1.4 — ядро ЛР1, тому items залишається порожнім.
   # О1.5 можна додати сюди лише після його реалізації та перевірки.
   items: []
+  # Налаштування перевірки ЛР2. bench_n має відповідати n фактично обраного benchmark.
+  compute:
+    tolerance: 1.0e-6
+    bench_n: 300000000
+    modes:
+      param: accumulation_mode
+      values:
+        - shared_unsafe
+        - shared_locked
+        - local
 
 # Сценарій Web -> DPC додамо після реалізації та інтеграції обох API.

@@ -1,0 +1,175 @@
+
+package com.service;
+
+import com.api.dto.CreateParcelRequest;
+import com.api.dto.CreateParcelResponse;
+import com.api.dto.ParcelItemResponse;
+import com.api.dto.ParcelPageResponse;
+import com.db.projection.ParcelListRow;
+import com.db.repository.ParcelRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+
+@Service
+public class ParcelService {
+
+    private final ParcelRepository parcelRepository;
+    private final ParcelCursorCodec parcelCursorCodec;
+    private final ParcelCreationService parcelCreationService;
+
+    public ParcelService(
+            ParcelRepository parcelRepository,
+            ParcelCursorCodec parcelCursorCodec,
+            ParcelCreationService parcelCreationService
+    ) {
+        this.parcelRepository = parcelRepository;
+        this.parcelCursorCodec = parcelCursorCodec;
+        this.parcelCreationService = parcelCreationService;
+    }
+
+    public CreateParcelResponse createParcel(
+            String senderId,
+            String idempotencyKey,
+            CreateParcelRequest request
+    ) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Idempotency-Key header is required."
+            );
+        }
+
+        String requestHash = calculateRequestHash(request);
+
+        return parcelCreationService.createIdempotently(
+                senderId,
+                idempotencyKey,
+                requestHash,
+                request
+        );
+    }
+
+    public ParcelPageResponse listParcels(
+            String senderId,
+            int limit,
+            String cursor
+    ) {
+        if (limit < 1 || limit > 50) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "The limit must be between 1 and 50."
+            );
+        }
+
+        List<ParcelListRow> rows;
+
+        if (cursor == null) {
+            rows = parcelRepository.findFirstPage(senderId, limit + 1);
+        } else {
+            ParcelCursor decodedCursor = parcelCursorCodec.decode(cursor);
+
+            rows = parcelRepository.findNextPage(
+                    senderId,
+                    decodedCursor.createdAt(),
+                    decodedCursor.id(),
+                    limit + 1
+            );
+        }
+
+        boolean hasNext = rows.size() > limit;
+
+        if (hasNext) {
+            rows = new ArrayList<>(rows.subList(0, limit));
+        }
+
+        List<ParcelItemResponse> items = rows.stream()
+                .map(row -> new ParcelItemResponse(
+                        row.getId(),
+                        row.getLockerId(),
+                        row.getCellId(),
+                        row.getRecipientPhone(),
+                        row.getWeightG(),
+                        row.getSize(),
+                        row.getStatus(),
+                        row.getCreatedAt(),
+                        row.getExpiresAt()
+                ))
+                .toList();
+
+        String nextCursor = null;
+
+        if (hasNext) {
+            ParcelListRow lastRow = rows.getLast();
+
+            nextCursor = parcelCursorCodec.encode(
+                    new ParcelCursor(
+                            lastRow.getCreatedAt(),
+                            lastRow.getId()
+                    )
+            );
+        }
+
+        return new ParcelPageResponse(items, nextCursor);
+    }
+
+    @Transactional(readOnly = true)
+    public ParcelItemResponse getParcelById(
+            String senderId,
+            String parcelId
+    ) {
+        ParcelListRow row = parcelRepository
+                .findParcelByIdAndSenderId(parcelId, senderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Parcel not found."
+                ));
+
+        return new ParcelItemResponse(
+                row.getId(),
+                row.getLockerId(),
+                row.getCellId(),
+                row.getRecipientPhone(),
+                row.getWeightG(),
+                row.getSize(),
+                row.getStatus(),
+                row.getCreatedAt(),
+                row.getExpiresAt()
+        );
+    }
+
+    private String calculateRequestHash(CreateParcelRequest request) {
+        String canonicalRequest = String.join(
+                "|",
+                request.lockerId(),
+                request.size(),
+                String.valueOf(request.weight()),
+                request.recipientPhone() == null
+                        ? ""
+                        : request.recipientPhone()
+        );
+
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+            byte[] hash = digest.digest(
+                    canonicalRequest.getBytes(StandardCharsets.UTF_8)
+            );
+
+            return HexFormat.of().formatHex(hash);
+
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(
+                    "SHA-256 algorithm is unavailable", e
+            );
+        }
+    }
+}

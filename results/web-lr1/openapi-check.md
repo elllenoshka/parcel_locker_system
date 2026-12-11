@@ -3,7 +3,7 @@
 **Тема:** C11 «Поштомати»  
 **Дата огляду:** 26.11.2026  
 **Контракт:** [`web/openapi.yaml`](../../web/openapi.yaml)  
-**Гілка з початковими змінами:** `feature/openapi-olena`  
+**Гілка:** `feature/openapi-olena`  
 **Pull Request:** [№3 — доповнення OpenAPI-контракту](https://github.com/elllenoshka/parcel_locker_system/pull/3)  
 **Версія специфікації:** OpenAPI 3.1.0
 
@@ -33,7 +33,7 @@
 1. Відкрити [Swagger Editor](https://editor.swagger.io/).
 2. Обрати **File → Import URL**.
 3. Імпортувати:
-   `https://raw.githubusercontent.com/elllenoshka/parcel_locker_system/main/web/openapi.yaml`.
+   `https://raw.githubusercontent.com/elllenoshka/parcel_locker_system/feature/openapi-olena/contracts/openapi.yaml`.
 4. Перевірити список маршрутів.
 5. Розгорнути `GET /v1/lockers` і перевірити параметр `size` та значення S, M, L.
 6. Розгорнути `POST /v1/parcels`, перевірити приклади тіла запиту й відповіді `201`, `400`, `404`, `409`, `422`.
@@ -43,30 +43,31 @@
 
 - Для `POST /v1/parcels` додано `x-course: main` і заголовок `Idempotency-Key`. Їх підтримка сервером **поки не підтверджена**.
 - Приклади `normal`, `scarce` і `missing` беруть ідентифікатори з `web/src/main/resources/db/migration/V2__insert_test_data.sql`: `locker-0001` має S; у `locker-0002` є рівно одна вільна комірка L; `locker-does-not-exist` відсутній у демоданих.
-- У корені додано попередній `checks.yaml` за структурою `joint/checks-template.yaml` викладача. Він містить налаштування для Web і DPC; для Web тепер вказано `web/openapi.yaml`. Спільний сценарій Web → DPC ще потрібно доповнити.
+- У корені додано попередній `checks.yaml` за структурою `joint/checks-template.yaml` викладача. Зараз у `checks.yaml` також є налаштування DPC, а Web OpenAPI лежить у `web/openapi.yaml`. Спільний сценарій Web → DPC ще треба додати.
 - Після цих змін контракт повторно імпортовано у Swagger Editor; іменовані приклади та заголовок `Idempotency-Key` відображаються. Автоматичну перевірку Redocly наведено нижче.
 
 ## 3.2. Автоматична перевірка OpenAPI
 
 - **Засіб:** Redocly CLI `2.83.0`, стандартні правила `recommended`.
-- **Команда під час перевірки 26.11.2026:** `npx --yes @redocly/cli@2.83.0 lint contracts/openapi.yaml` (тодішній шлях до файлу).
-- **Поточна команда після перенесення:** `npx --yes @redocly/cli@2.83.0 lint web/openapi.yaml`.
+- **Команда на 26.11:** `npx --yes @redocly/cli@2.83.0 lint contracts/openapi.yaml`.
+- **Після перенесення:** `npx --yes @redocly/cli@2.83.0 lint web/openapi.yaml`.
 - **Середовище:** GitHub Actions, Node.js 22; конфігурація — [`.github/workflows/openapi-lint.yml`](../../.github/workflows/openapi-lint.yml).
 - **Дата:** 26.11.2026.
 - **Результат:** **успішно (exit code 0); 0 помилок, 2 попередження**.
 - **Свідчення:** [GitHub Actions, запуск №45881801036](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881801036).
-- **Повторна перевірка після перенесення у `web/` (04.12.2026):** [GitHub Actions, запуск №47326179385](https://github.com/elllenoshka/parcel_locker_system/actions/runs/47326179385) — без помилок, 2 попередження.
 - **Попередження:** `info-license` — у `info` не задана ліцензія; `no-server-example.com` — сервер вказаний як `http://localhost:8080`. Для навчального локального стенда це не блокувало валідацію.
 - **Виправлена помилка:** попередній запуск [№45881720675](https://github.com/elllenoshka/parcel_locker_system/actions/runs/45881720675) виявив чотири `security-defined`. Для стану до ЛР3 додано явне `security: []` на рівні контракту; `X-User-Id` залишається навчальним заголовком, а не механізмом автентифікації.
 
 ## 4. Що поки не підтверджено
 
 - **Робота HTTP API:** запити `Try it out` не виконувалися, тому відповідність Java-реалізації контракту не підтверджена.
-- **Узгодження поля `recipientPhone`:** у контракті й поточній схемі БД воно обов'язкове, тоді як приклад бронювання в картці C11 містить `locker_id`, `size`, `weight_g`. Потрібне командне рішення з Іриною Чех.
-- **Історія змін:** PR №3 об'єднано з `main` 27.11.2026. Пізніше файл перенесено до `web/`.
+- **Поле `recipientPhone`:** зараз у контракті й базі воно необов'язкове. Поведінку форми ще потрібно перевірити разом із Web API.
+- **PR №3:** об'єднано з `main` 27.11.2026.
 
 ## 5. Висновок
 
 OpenAPI-контракт для Web ЛР1 доповнено та перевірено у Swagger Editor. Також виконано перевірку через Redocly, яка завершилася без помилок, але з двома попередженнями.
 
 Надалі потрібно узгодити контракт із базою даних та перевірити його роботу разом із Java-сервером.
+
+Примітка: перевірка від 26.11 описує стан контракту на той час. Пізніше команда додала нові маршрути, тому для актуальної версії потрібна окрема перевірка.

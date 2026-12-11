@@ -1,0 +1,82 @@
+package com.db.repository;
+
+import com.db.entity.ParcelEntity;
+import com.db.projection.ParcelListRow;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
+
+    @Query(value = """
+            SELECT
+                p.id AS "id",
+                c.locker_id AS "lockerId",
+                p.cell_id AS "cellId",
+                p.recipient_phone AS "recipientPhone",
+                p.weight_g AS "weightG",
+                p.size AS "size",
+                p.status AS "status",
+                p.created_at AS "createdAt",
+                p.expires_at AS "expiresAt"
+            FROM parcel p
+            JOIN cell c ON c.id = p.cell_id
+            WHERE p.sender_id = :senderId
+            ORDER BY p.created_at DESC, p.id DESC
+            LIMIT :fetchLimit
+            """, nativeQuery = true)
+    List<ParcelListRow> findFirstPage(
+            @Param("senderId") String senderId,
+            @Param("fetchLimit") int fetchLimit
+    );
+
+    @Query(value = """
+            SELECT
+                p.id AS "id",
+                c.locker_id AS "lockerId",
+                p.cell_id AS "cellId",
+                p.recipient_phone AS "recipientPhone",
+                p.weight_g AS "weightG",
+                p.size AS "size",
+                p.status AS "status",
+                p.created_at AS "createdAt",
+                p.expires_at AS "expiresAt"
+            FROM parcel p
+            JOIN cell c ON c.id = p.cell_id
+            WHERE p.sender_id = :senderId
+              AND (p.created_at, p.id) < (:cursorCreatedAt, :cursorId)
+            ORDER BY p.created_at DESC, p.id DESC
+            LIMIT :fetchLimit
+            """, nativeQuery = true)
+    List<ParcelListRow> findNextPage(
+            @Param("senderId") String senderId,
+            @Param("cursorCreatedAt") Instant cursorCreatedAt,
+            @Param("cursorId") String cursorId,
+            @Param("fetchLimit") int fetchLimit
+    );
+
+    @Query(value = """
+        SELECT
+            p.id AS "id",
+            c.locker_id AS "lockerId",
+            p.cell_id AS "cellId",
+            p.recipient_phone AS "recipientPhone",
+            p.weight_g AS "weightG",
+            p.size AS "size",
+            p.status AS "status",
+            p.created_at AS "createdAt",
+            p.expires_at AS "expiresAt"
+        FROM parcel p
+        JOIN cell c ON c.id = p.cell_id
+        WHERE p.id = :parcelId
+          AND p.sender_id = :senderId
+        """, nativeQuery = true)
+    Optional<ParcelListRow> findParcelByIdAndSenderId(
+            @Param("parcelId") String parcelId,
+            @Param("senderId") String senderId
+    );
+}
