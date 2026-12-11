@@ -1,0 +1,38 @@
+# Початкова конфігурація перевірок спільного проєкту C11 «Поштомати».
+# Формат секції Web взято з joint/checks-template.yaml викладача.
+# Файл OpenAPI вказано відносно цього checks.yaml (кореня репозиторію).
+# Наявність цього файла НЕ означає, що API запущено або лабораторні пройшли перевірки.
+
+web:
+  openapi: contracts/openapi.yaml
+  base: http://localhost:8080
+  # Ядро перевіряється завжди. О1.5, О1.6 та додаткові пункти поки не заявляємо.
+  items: []
+
+dpc:
+  openapi: dpc/openapi.yaml
+  base: http://localhost:8000
+  # У Compose сервіс має назву dpc, а в конфігурації DPC checker очікує роль api.
+  services:
+    api: dpc
+  # Тривалість контрольного навантаження О1.4 у секундах.
+  load_s: 10
+  # Маршрут і поле, за якими checker перевіряє предметний інваріант О1.4.
+  resource:
+    path: /v1/locker-cells/locker-check
+    ok_field: invariant_ok
+  # О1.1–О1.4 — ядро ЛР1, тому items залишається порожнім.
+  # О1.5 можна додати сюди лише після його реалізації та перевірки.
+  items: []
+  # Налаштування перевірки ЛР2. bench_n має відповідати n фактично обраного benchmark.
+  compute:
+    tolerance: 1.0e-6
+    bench_n: 300000000
+    modes:
+      param: accumulation_mode
+      values:
+        - shared_unsafe
+        - shared_locked
+        - local
+
+# Сценарій Web -> DPC додамо після реалізації та інтеграції обох API.
