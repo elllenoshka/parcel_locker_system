@@ -47,6 +47,13 @@ public final class SparkBatchReport {
             Dataset<Row> lockers = spark.read().parquet(args[1]);
             Dataset<Row> result = build(history, lockers);
             result.write().mode("errorifexists").parquet(args[2]);
+
+result.orderBy("locker_id", "day", "size")
+        .coalesce(1)
+        .write()
+        .mode("errorifexists")
+        .json(args[2] + "-json");
+            
         } finally {
             spark.stop();
         }
