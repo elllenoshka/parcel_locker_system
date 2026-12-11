@@ -1,3 +1,4 @@
+
 package com.parcellocker.analytics;
 
 import org.apache.spark.sql.Dataset;
@@ -27,11 +28,23 @@ public final class SparkBatchReport {
                 .withColumn("day", to_date(to_timestamp(col("dropped"))))
                 .withColumn("was_picked",
                         when(col("picked").isNotNull(), lit(1L)).otherwise(lit(0L)));
+
         Dataset<Row> dimension = lockers.select("locker_id", "address");
+
         return facts.join(dimension, "locker_id")
                 .groupBy("locker_id", "day", "size", "address")
                 .agg(count(lit(1)).alias("parcel_count"),
                         sum(col("was_picked")).alias("picked_count"));
+    }
+
+    public static void writeOutputs(Dataset<Row> result, String outputPath) {
+        result.write().mode("errorifexists").parquet(outputPath);
+
+        result.orderBy("locker_id", "day", "size")
+                .coalesce(1)
+                .write()
+                .mode("errorifexists")
+                .json(outputPath + "-json");
     }
 
     public static void main(String[] args) {
@@ -39,21 +52,19 @@ public final class SparkBatchReport {
             throw new IllegalArgumentException(
                     "Usage: SparkBatchReport history-parquet lockers-parquet out-parquet");
         }
+
         SparkSession spark = SparkSession.builder()
                 .appName("C11 Parcel Locker Batch Report").getOrCreate();
+
         try {
             spark.conf().set("spark.sql.session.timeZone", "UTC");
+
             Dataset<Row> history = spark.read().parquet(args[0]);
             Dataset<Row> lockers = spark.read().parquet(args[1]);
-            Dataset<Row> result = build(history, lockers);
-            result.write().mode("errorifexists").parquet(args[2]);
 
-result.orderBy("locker_id", "day", "size")
-        .coalesce(1)
-        .write()
-        .mode("errorifexists")
-        .json(args[2] + "-json");
-            
+            Dataset<Row> result = build(history, lockers);
+            writeOutputs(result, args[2]);
+
         } finally {
             spark.stop();
         }
