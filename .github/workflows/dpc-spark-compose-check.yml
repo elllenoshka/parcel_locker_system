@@ -19,9 +19,35 @@ permissions:
 jobs:
   check-compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Validate Spark Compose
         run: docker compose -f dpc/compose.spark.yaml config --quiet
+
+      - name: Start Spark cluster
+        run: docker compose -f dpc/compose.spark.yaml up -d
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ -o /tmp/spark-master.json; then
+              if jq -e '.aliveworkers == 2' /tmp/spark-master.json; then
+                echo "Spark Master and two Workers are running"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+
+          echo "Spark cluster did not start correctly"
+          docker compose -f dpc/compose.spark.yaml ps
+          docker compose -f dpc/compose.spark.yaml logs --tail=100
+          exit 1
+
+      - name: Stop Spark cluster
+        if: always()
+        run: docker compose -f dpc/compose.spark.yaml down
