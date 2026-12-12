@@ -258,7 +258,103 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/reports/main/refresh:
+    post:
+      operationId: refreshMainReport
+      summary: Запустити пакетний Spark-звіт
+      responses:
+        '202':
+          description: Обчислення запущено або вже виконується.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [RUNNING]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
+  /v1/reports/main:
+    get:
+      operationId: getMainReport
+      summary: Отримати стан і результат Spark-звіту
+      responses:
+        '200':
+          description: Стан обчислення та результат.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, items]
+                properties:
+                  status:
+                    type: string
+                    enum: [NOT_READY, RUNNING, READY, FAILED]
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, day, size, address, parcel_count, picked_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        day:
+                          type: string
+                          format: date
+                        size:
+                          type: string
+                          enum: [S, M, L]
+                        address:
+                          type: string
+                        parcel_count:
+                          type: integer
+                          minimum: 0
+                        picked_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/reports/main/reference:
+    get:
+      operationId: getMainReportReference
+      summary: Отримати незалежний еталон без Spark
+      responses:
+        '200':
+          description: Результат незалежного розрахунку на Java.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [lockerId, day, size, address, parcelCount, pickedCount]
+                      properties:
+                        lockerId:
+                          type: string
+                        day:
+                          type: string
+                          format: date
+                        size:
+                          type: string
+                          enum: [S, M, L]
+                        address:
+                          type: string
+                        parcelCount:
+                          type: integer
+                          minimum: 0
+                        pickedCount:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
 components:
   securitySchemes:
