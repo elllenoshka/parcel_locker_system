@@ -1,0 +1,31 @@
+name: DPC OpenAPI lint
+
+on:
+  pull_request:
+    paths:
+      - 'dpc/openapi.yaml'
+      - '.github/workflows/dpc-openapi-lint.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'dpc/openapi.yaml'
+      - '.github/workflows/dpc-openapi-lint.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-openapi:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Lint DPC OpenAPI
+        run: npx --yes @redocly/cli@2.83.0 lint dpc/openapi.yaml
