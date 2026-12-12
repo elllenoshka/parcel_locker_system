@@ -1,0 +1,27 @@
+name: DPC LR4 Spark Compose check
+
+on:
+  push:
+    branches:
+      - feature/dpc-spark-olena
+    paths:
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-compose-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-compose-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Spark Compose
+        run: docker compose -f dpc/compose.spark.yaml config --quiet
