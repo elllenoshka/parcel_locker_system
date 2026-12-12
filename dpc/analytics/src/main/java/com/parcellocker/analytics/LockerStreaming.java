@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Base64;
+import java.util.List;
 
 import org.apache.spark.api.java.function.VoidFunction2;
 import org.apache.spark.sql.Dataset;
@@ -93,7 +94,7 @@ public final class LockerStreaming {
                     .foreachBatch(
                             (VoidFunction2<Dataset<Row>, Long>)
                                     (batch, batchId) ->
-                                            saveBatch(batch, output))
+                                            saveBatch(batch, batchId, output))
                     .start();
 
             query.awaitTermination();
@@ -103,7 +104,8 @@ public final class LockerStreaming {
         }
     }
 
-    private static void saveBatch(Dataset<Row> batch, String output)
+    private static void saveBatch(
+            Dataset<Row> batch, long batchId, String output)
             throws Exception {
 
         Path directory = Path.of(output);
@@ -120,7 +122,9 @@ public final class LockerStreaming {
                         col("pickup_count")
                 )).alias("payload"));
 
-        for (Row row : rows.collectAsList()) {
+        List<Row> records = rows.collectAsList();
+
+        for (Row row : records) {
             String key = row.getString(0) + "|" + row.getString(1);
 
             String fileName = Base64.getUrlEncoder()
@@ -140,6 +144,25 @@ public final class LockerStreaming {
                         StandardCopyOption.ATOMIC_MOVE);
             } finally {
                 Files.deleteIfExists(temporary);
+            }
+        }
+
+        if (!records.isEmpty()) {
+            System.out.println("Panel batch " + batchId + " written");
+
+            // Імітація аварії для перевірки О5.4.
+            String crashMarker =
+                    System.getenv("DPC_TEST_CRASH_AFTER_WRITE");
+
+            if (crashMarker != null && !crashMarker.isBlank()) {
+                Path marker = Path.of(crashMarker);
+
+                if (!Files.exists(marker)) {
+                    Files.writeString(marker, Long.toString(batchId));
+                    System.out.println("Forced failure after batch " + batchId);
+                    System.out.flush();
+                    Runtime.getRuntime().halt(99);
+                }
             }
         }
     }
