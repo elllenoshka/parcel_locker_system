@@ -12,6 +12,8 @@ services:
       - "8080"
     ports:
       - "8088:8080"
+    volumes:
+      - spark-data:/data
 
   spark-worker-1:
     image: spark:4.2.0-java21-python3
@@ -25,6 +27,8 @@ services:
       - spark://spark-master:7077
     depends_on:
       - spark-master
+    volumes:
+      - spark-data:/data
 
   spark-worker-2:
     image: spark:4.2.0-java21-python3
@@ -38,3 +42,8 @@ services:
       - spark://spark-master:7077
     depends_on:
       - spark-master
+    volumes:
+      - spark-data:/data
+
+volumes:
+  spark-data:
