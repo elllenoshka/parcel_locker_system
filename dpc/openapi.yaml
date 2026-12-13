@@ -356,6 +356,78 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/panel:
+    get:
+      operationId: getPanel
+      summary: Отримати фіналізовані результати потокового розрахунку
+      responses:
+        '200':
+          description: Результати завершених годинних вікон.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, window_start, window_end, drop_count, pickup_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        window_start:
+                          type: string
+                          format: date-time
+                        window_end:
+                          type: string
+                          format: date-time
+                        drop_count:
+                          type: integer
+                          minimum: 0
+                        pickup_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/panel/batch:
+    get:
+      operationId: getPanelBatch
+      summary: Отримати незалежний пакетний розрахунок
+      responses:
+        '200':
+          description: Результати пакетного розрахунку на Java.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, window_start, window_end, drop_count, pickup_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        window_start:
+                          type: string
+                          format: date-time
+                        window_end:
+                          type: string
+                          format: date-time
+                        drop_count:
+                          type: integer
+                          minimum: 0
+                        pickup_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
 components:
   securitySchemes:
     apiToken:
