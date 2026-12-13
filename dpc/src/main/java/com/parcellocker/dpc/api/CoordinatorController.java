@@ -18,6 +18,8 @@ import jakarta.annotation.PreDestroy;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.parcellocker.dpc.service.FencingService;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,22 +44,26 @@ public class CoordinatorController {
     private final String endpoint;
     private final String instance;
     private final JsonMapper mapper;
+    private final FencingService fencing;
 
     private final ScheduledExecutorService executor =
             Executors.newSingleThreadScheduledExecutor();
 
     private String leaseId;
+    private volatile long activeGeneration = 0;
 
     public CoordinatorController(
             @Value("${app.etcd-url:http://etcd:2379}")
             String endpoint,
             @Value("${app.coordinator-id:coordinator-a}")
             String instance,
-            JsonMapper mapper) {
+            JsonMapper mapper,
+            FencingService fencing) {
 
         this.endpoint = endpoint;
         this.instance = instance;
         this.mapper = mapper;
+        this.fencing = fencing;
     }
 
     public record CoordinatorState(
@@ -67,6 +73,12 @@ public class CoordinatorController {
             boolean is_owner,
             int ttl_seconds) {}
 
+    public record Permit(String owner, long generation) {}
+
+    public Permit currentPermit() {
+        return new Permit(instance, activeGeneration);
+    }
+
     @PostConstruct
     public void start() {
         executor.scheduleWithFixedDelay(
@@ -75,6 +87,7 @@ public class CoordinatorController {
 
     @PreDestroy
     public void stop() {
+        activeGeneration = 0;
         executor.shutdownNow();
     }
 
@@ -87,6 +100,7 @@ public class CoordinatorController {
                         || !leaseId.equals(
                         current.path("lease").asText())) {
                     leaseId = null;
+                    activeGeneration = 0;
                 } else {
                     JsonNode renewed = post(
                             "/v3/lease/keepalive",
@@ -94,10 +108,19 @@ public class CoordinatorController {
 
                     if (renewed.path("result")
                             .path("TTL").asLong() > 0) {
+
+                        long generation = current
+                                .path("create_revision").asLong();
+
+                        if (activeGeneration != generation) {
+                            registerGeneration(generation);
+                        }
+
                         return;
                     }
 
                     leaseId = null;
+                    activeGeneration = 0;
                 }
             }
 
@@ -105,14 +128,12 @@ public class CoordinatorController {
                 return;
             }
 
-            // Створення оренди на 5 секунд.
             JsonNode granted = post(
                     "/v3/lease/grant",
                     Map.of("TTL", "5"));
 
             String candidate = granted.path("ID").asText();
 
-            // Роль отримує тільки один координатор.
             JsonNode transaction = post(
                     "/v3/kv/txn",
                     Map.of(
@@ -131,17 +152,34 @@ public class CoordinatorController {
             if (transaction.path("succeeded").asBoolean()) {
                 leaseId = candidate;
 
-                log.info("Coordinator {} acquired role, generation={}",
-                        instance,
-                        transaction.path("header")
-                                .path("revision").asLong());
+                long generation = transaction.path("header")
+                        .path("revision").asLong();
+
+                registerGeneration(generation);
+
             } else {
                 post("/v3/lease/revoke",
                         Map.of("ID", candidate));
             }
 
         } catch (Exception e) {
+            activeGeneration = 0;
             log.warn("Coordinator {}: {}", instance, e.getMessage());
+        }
+    }
+
+    private void registerGeneration(long generation) {
+
+        // Новий власник реєструє покоління в PostgreSQL.
+        if (fencing.register(instance, generation)) {
+            activeGeneration = generation;
+
+            log.info("Coordinator {} registered generation={}",
+                    instance, generation);
+        } else {
+            activeGeneration = 0;
+
+            log.warn("Generation {} was rejected", generation);
         }
     }
 
