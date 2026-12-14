@@ -33,6 +33,8 @@ tags:
     description: Parcel reservation operations
   - name: Auth
     description: Session login, current user and logout
+  - name: Cells
+    description: Cell status and staff operations
 paths:
   /health:
     get:
@@ -102,8 +104,7 @@ paths:
       tags:
         - Parcels
       summary: Get parcels
-      description: Returns parcels created by the authenticated user. Parcels are ordered by createdAt
-        descending and then by id descending. The cursor is opaque and is used to retrieve the next page.
+      description: Returns parcels accessible to the authenticated user. Regular users can access only parcels they created. Staff members can access all parcels. Parcels are ordered by createdAt descending and then by id descending. The cursor is opaque and is used to retrieve the next page.
       operationId: listParcels
       parameters:
         - name: limit
@@ -431,7 +432,7 @@ paths:
       tags:
         - Parcels
       summary: Get parcel by ID
-      description: Returns a parcel accessible to the current user.
+      description: Returns a parcel accessible to the authenticated user. Regular users can access only their own parcels. Staff members can access any parcel. Returns the same 404 response for inaccessible and non-existent parcels.
       operationId: getParcelById
       parameters:
         - name: id
@@ -655,6 +656,76 @@ paths:
                     status: 428
                     detail: If-Match header is required.
                     instance: /v1/parcels/parcel-001
+
+  /v1/cells/{id}/service:
+    post:
+      tags:
+        - Cells
+      summary: Take a cell out of service
+      description: >
+        Allows staff members to take a free cell out of service.
+        Only users with the staff role can perform this operation.
+      operationId: takeCellOutOfService
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Cell identifier.
+          schema:
+            type: string
+
+      responses:
+        '204':
+          description: Cell successfully taken out of service.
+        '401':
+          description: A valid session is required.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: A valid session is required.
+                instance: /v1/cells/c01-01/service
+        '403':
+          description: Only staff members can perform this operation.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Only staff can take a cell out of service.
+                instance: /v1/cells/c01-01/service
+        '404':
+          description: Cell not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Cell not found.
+                instance: /v1/cells/nonexistent-cell/service
+        '409':
+          description: Only a free cell can be taken out of service.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: Only a free cell can be taken out of service.
+                instance: /v1/cells/c01-01/service
+
 
   /v1/auth/login:
     post:

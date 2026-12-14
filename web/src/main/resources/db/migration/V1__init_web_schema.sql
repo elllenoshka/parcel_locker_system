@@ -8,7 +8,7 @@ CREATE TABLE cell(
 	id text PRIMARY KEY,
 	locker_id text NOT NULL,
 	size text NOT NULL CHECK (size IN ('S','M','L')),
-	status text NOT NULL CHECK (status IN('free','reserved','occupied')),
+	status text NOT NULL CHECK (status IN('free','reserved','occupied','out_of_service')),
 	version bigint NOT NULL DEFAULT 1 CHECK(version > 0),
 	FOREIGN KEY (locker_id) REFERENCES locker (id)
 );

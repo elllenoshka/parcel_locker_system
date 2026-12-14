@@ -27,12 +27,18 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                 p.expires_at AS "expiresAt"
             FROM parcel p
             JOIN cell c ON c.id = p.cell_id
-            WHERE p.sender_id = :senderId
+            WHERE EXISTS (
+                          SELECT 1
+                          FROM app_user u
+                          WHERE u.id = :userId
+                            AND u.role = 'staff'
+                      )
+                      OR p.sender_id = :userId
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT :fetchLimit
             """, nativeQuery = true)
     List<ParcelListRow> findFirstPage(
-            @Param("senderId") String senderId,
+            @Param("userId") String userId,
             @Param("fetchLimit") int fetchLimit
     );
 
@@ -50,13 +56,19 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                 p.expires_at AS "expiresAt"
             FROM parcel p
             JOIN cell c ON c.id = p.cell_id
-            WHERE p.sender_id = :senderId
+            WHERE (EXISTS (
+                          SELECT 1
+                          FROM app_user u
+                          WHERE u.id = :userId
+                            AND u.role = 'staff'
+                      )
+                      OR p.sender_id = :userId)
               AND (p.created_at, p.id) < (:cursorCreatedAt, :cursorId)
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT :fetchLimit
             """, nativeQuery = true)
     List<ParcelListRow> findNextPage(
-            @Param("senderId") String senderId,
+            @Param("userId") String userId,
             @Param("cursorCreatedAt") Instant cursorCreatedAt,
             @Param("cursorId") String cursorId,
             @Param("fetchLimit") int fetchLimit
@@ -77,7 +89,15 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             FROM parcel p
             JOIN cell c ON c.id = p.cell_id
             WHERE p.id = :parcelId
-              AND p.sender_id = :senderId
+              AND (
+                  EXISTS (
+                      SELECT 1
+                      FROM app_user u
+                      WHERE u.id = :senderId
+                        AND u.role = 'staff'
+                  )
+                  OR p.sender_id = :senderId
+              )
             """, nativeQuery = true)
     Optional<ParcelListRow> findParcelByIdAndSenderId(
             @Param("parcelId") String parcelId,
