@@ -356,7 +356,7 @@ DPC відповідає за оброблення закладання поси
 | Постнікова Олена ([@elllenoshka](https://github.com/elllenoshka)) | Створила репозиторій, доповнила OpenAPI для Web ЛР1 ([PR №3](https://github.com/elllenoshka/parcel_locker_system/pull/3)) і налаштувала автоматичну перевірку. Підготувала перенесення OpenAPI в `web/` ([PR №14](https://github.com/elllenoshka/parcel_locker_system/pull/14)). Для DPC ЛР4 додала Java/Spark-звіт, еталон і тести в окремій гілці |
 | Мирошниченко Владислав ([@vladmyroshnychenko](https://github.com/vladmyroshnychenko)) | Зробив DPC ЛР1: приймання запитів, чергу, обробники та захист ресурсу. [Результати перевірок](results/dpc-lab1/README.md) |
 | Чех Ірина ([@irina-chekhkh](https://github.com/irina-chekhkh)) | Підготувала PostgreSQL, міграції, тестові дані, Docker Compose, налаштувала два Web-сервери та додала `GET /v1/lockers` |
-| Мелєщук Єлізавета ([@Yely-sis](https://github.com/Yely-sis)) | Зробила HTML/CSS для сторінки бронювання та JavaScript для запитів до API в гілці `frontend/web_page`. Спільну роботу з сервером ще перевіряємо |
+| Мелєщук Єлізавета ([@Yely-sis](https://github.com/Yely-sis)),([@MamaUtka](https://github.com/MamaUtka)) | Зробила HTML/CSS для сторінки бронювання та JavaScript для запитів до API в гілці `frontend/web_page`. Спільну роботу з сервером ще перевіряємо |
 
 Розподіл лабораторних робіт і внесок кожного учасника будуть уточнюватися в процесі розроблення.
 
