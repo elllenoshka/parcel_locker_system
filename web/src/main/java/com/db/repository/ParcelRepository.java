@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
@@ -21,6 +22,7 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                 p.weight_g AS "weightG",
                 p.size AS "size",
                 p.status AS "status",
+                p.version AS "version",
                 p.created_at AS "createdAt",
                 p.expires_at AS "expiresAt"
             FROM parcel p
@@ -43,6 +45,7 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                 p.weight_g AS "weightG",
                 p.size AS "size",
                 p.status AS "status",
+                p.version AS "version",
                 p.created_at AS "createdAt",
                 p.expires_at AS "expiresAt"
             FROM parcel p
@@ -60,23 +63,64 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
     );
 
     @Query(value = """
-        SELECT
-            p.id AS "id",
-            c.locker_id AS "lockerId",
-            p.cell_id AS "cellId",
-            p.recipient_phone AS "recipientPhone",
-            p.weight_g AS "weightG",
-            p.size AS "size",
-            p.status AS "status",
-            p.created_at AS "createdAt",
-            p.expires_at AS "expiresAt"
-        FROM parcel p
-        JOIN cell c ON c.id = p.cell_id
-        WHERE p.id = :parcelId
-          AND p.sender_id = :senderId
-        """, nativeQuery = true)
+            SELECT
+                p.id AS "id",
+                c.locker_id AS "lockerId",
+                p.cell_id AS "cellId",
+                p.recipient_phone AS "recipientPhone",
+                p.weight_g AS "weightG",
+                p.size AS "size",
+                p.status AS "status",
+                p.version AS "version",
+                p.created_at AS "createdAt",
+                p.expires_at AS "expiresAt"
+            FROM parcel p
+            JOIN cell c ON c.id = p.cell_id
+            WHERE p.id = :parcelId
+              AND p.sender_id = :senderId
+            """, nativeQuery = true)
     Optional<ParcelListRow> findParcelByIdAndSenderId(
             @Param("parcelId") String parcelId,
             @Param("senderId") String senderId
     );
+
+
+
+
+
+    @Query(value = """
+    WITH target AS MATERIALIZED (
+        SELECT id, version
+        FROM parcel
+        WHERE id = :parcelId
+          AND sender_id = :senderId
+        FOR UPDATE
+    ),
+    updated AS (
+        UPDATE parcel p
+        SET recipient_phone = :recipientPhone,
+            version = p.version + 1
+        FROM target t
+        WHERE p.id = t.id
+          AND t.version = :expectedVersion
+        RETURNING p.version
+    )
+    SELECT
+        CASE
+            WHEN EXISTS (SELECT 1 FROM updated) THEN 'UPDATED'
+            WHEN EXISTS (SELECT 1 FROM target) THEN 'STALE'
+            ELSE 'NOT_FOUND'
+        END AS result,
+        (SELECT version FROM updated) AS version
+    """, nativeQuery = true)
+    Map<String, Object> updateRecipientPhoneIfVersionMatches(
+            @Param("parcelId") String parcelId,
+            @Param("senderId") String senderId,
+            @Param("recipientPhone") String recipientPhone,
+            @Param("expectedVersion") Long expectedVersion
+    );
+
+
+
+
 }
