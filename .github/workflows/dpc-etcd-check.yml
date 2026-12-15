@@ -1,0 +1,95 @@
+name: DPC LR6 etcd check
+
+on:
+  push:
+    branches:
+      - feature/dpc-etcd-olena
+    paths:
+      - 'dpc/compose.etcd.yaml'
+      - '.github/workflows/dpc-etcd-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/compose.etcd.yaml'
+      - '.github/workflows/dpc-etcd-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  etcd-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      COMPOSE_FILE: dpc/compose.etcd.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr6-test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Compose
+        run: docker compose config --quiet
+
+      - name: Start etcd
+        run: docker compose up -d --wait --wait-timeout 120
+
+      - name: Check etcd health
+        run: |
+          docker compose exec -T etcd \
+            /usr/local/bin/etcdctl endpoint health
+
+      - name: Check lease and expiration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          etcd() {
+            docker compose exec -T etcd \
+              /usr/local/bin/etcdctl "$@"
+          }
+
+          lease=$(etcd lease grant 5 | awk '{print $2}')
+          [[ "$lease" =~ ^[0-9a-f]+$ ]]
+
+          key="/test/cell-allocator"
+
+          etcd put "$key" coordinator-a --lease="$lease"
+
+          test "$(etcd get "$key" --print-value-only)" = "coordinator-a"
+
+          echo "Lease created with TTL 5 seconds"
+
+          for attempt in $(seq 1 7); do
+            etcd lease keep-alive --once "$lease"
+            sleep 1
+            test "$(etcd get "$key" --print-value-only)" = "coordinator-a"
+          done
+
+          echo "Lease renewal works"
+
+          start=$(date +%s%3N)
+          expired=false
+
+          for attempt in $(seq 1 40); do
+            if [ -z "$(etcd get "$key" --print-value-only)" ]; then
+              expired=true
+              break
+            fi
+            sleep 0.5
+          done
+
+          test "$expired" = "true"
+
+          end=$(date +%s%3N)
+
+          echo "Lease expired after renewal stopped"
+          echo "Expiration time: $((end - start)) ms"
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=150
+
+      - name: Stop etcd
+        if: always()
+        run: docker compose down -v
