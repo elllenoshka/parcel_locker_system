@@ -41,7 +41,8 @@ public class AuthService {
                 user.getId(),
                 user.getLogin(),
                 user.getName(),
-                user.getRole()
+                user.getRole(),
+                user.getPhone()
         );
     }
 
@@ -56,7 +57,8 @@ public class AuthService {
                 user.getId(),
                 user.getLogin(),
                 user.getName(),
-                user.getRole()
+                user.getRole(),
+                user.getPhone()
         );
     }
 }

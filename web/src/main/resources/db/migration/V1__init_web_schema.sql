@@ -18,7 +18,8 @@ CREATE TABLE app_user (
     login text NOT NULL UNIQUE,
     name text NOT NULL,
     password_hash text NOT NULL,
-    role text NOT NULL CHECK (role IN ('user', 'staff'))
+    role text NOT NULL CHECK (role IN ('user', 'staff')),
+    phone text UNIQUE
 );
 
 CREATE TABLE parcel(

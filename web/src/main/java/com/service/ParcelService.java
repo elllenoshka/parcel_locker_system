@@ -125,7 +125,7 @@ public class ParcelService {
             String parcelId
     ) {
         ParcelListRow row = parcelRepository
-                .findParcelByIdAndSenderId(parcelId, senderId)
+                .findParcelByIdAndUserId(parcelId, senderId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Parcel not found."
@@ -150,7 +150,7 @@ public class ParcelService {
             String parcelId
     ) {
         ParcelListRow row = parcelRepository
-                .findParcelByIdAndSenderId(parcelId, senderId)
+                .findParcelByIdAndUserId(parcelId, senderId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Parcel not found."
