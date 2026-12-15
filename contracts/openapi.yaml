@@ -14,9 +14,13 @@ info:
 
     Passwords must travel over HTTPS outside local development and must not be logged.
 
-    The CSRF protection mechanism for state-changing requests must be agreed before deployment;
-
-    this draft does not define a CSRF token endpoint or header.
+    State-changing requests (POST, PUT, PATCH, DELETE) are protected
+    
+    by server-side CSRF checks. The server requires the exact allowed Origin
+    
+    and rejects requests with Sec-Fetch-Site: cross-site.
+    
+    Requests without a valid Origin are rejected with 403 Forbidden.
 
     '
 servers:
@@ -300,6 +304,21 @@ paths:
                     status: 400
                     detail: Request body contains invalid JSON.
                     instance: /v1/parcels
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/parcels
         '404':
           description: Locker or referenced resource not found.
           headers:
@@ -401,8 +420,6 @@ paths:
                     status: 422
                     detail: Parcel size must not be blank.
                     instance: /v1/parcels
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '502':
           description: >
             Bad Gateway. The upstream application terminated before returning
@@ -471,6 +488,8 @@ paths:
                     status: held
                     createdAt: '2026-11-20T10:00:00Z'
                     expiresAt: '2026-11-21T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           description: Parcel not found or not accessible to the user.
           headers:
@@ -486,8 +505,6 @@ paths:
                 status: 404
                 detail: Parcel not found.
                 instance: /v1/parcels/00000000-0000-0000-0000-000000000000
-        '401':
-          $ref: '#/components/responses/Unauthorized'
     patch:
       tags:
         - Parcels
@@ -576,6 +593,18 @@ paths:
                     instance: /v1/parcels/parcel-001
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/parcels/parcel-001
         '404':
           description: Parcel not found or not accessible to the authenticated user.
           headers:
@@ -690,7 +719,7 @@ paths:
                 detail: A valid session is required.
                 instance: /v1/cells/c01-01/service
         '403':
-          description: Only staff members can perform this operation.
+          description: Request rejected by CSRF protection due to an invalid Origin or Sec-Fetch-Site, or because the authenticated user does not have the staff role.
           content:
             application/problem+json:
               schema:
@@ -782,6 +811,18 @@ paths:
                 status: 401
                 detail: Incorrect login or password.
                 instance: /v1/auth/login
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/auth/login
   /v1/me:
     get:
       tags:
@@ -823,6 +864,18 @@ paths:
                 example: 'JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/auth/logout
 components:
   headers:
     X-Request-ID:
