@@ -1,0 +1,157 @@
+name: DPC LR6 Coordinator check
+
+on:
+  push:
+    branches:
+      - feature/dpc-etcd-olena
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-coordinator-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-coordinator-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coordinator-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_FILE: compose.yaml:dpc/compose.etcd.yaml:dpc/compose.coordinators.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr6-coordinators
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate configuration
+        run: docker compose config --quiet
+
+      - name: Start coordinators
+        run: |
+          docker compose up -d --build etcd dpc coordinator-b
+
+      - name: Check coordinator election
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          get_state() {
+            curl -fsS --max-time 2 \
+              -H "Authorization: Bearer dev-token" \
+              "http://localhost:$1/v1/coordinator"
+          }
+
+          ready=false
+
+          for attempt in $(seq 1 90); do
+            if get_state 8000 > coordinator-a.json \
+              && get_state 8003 > coordinator-b.json \
+              && jq -e '.generation > 0' coordinator-a.json \
+              && jq -e '.generation > 0' coordinator-b.json; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          test "$ready" = "true"
+
+          owner=$(jq -r '.owner' coordinator-a.json)
+          generation=$(jq -r '.generation' coordinator-a.json)
+
+          jq -e --arg owner "$owner" \
+            --argjson generation "$generation" \
+            '.owner == $owner and .generation == $generation' \
+            coordinator-b.json
+
+          jq -s -e \
+            'map(select(.is_owner == true)) | length == 1' \
+            coordinator-a.json coordinator-b.json
+
+          jq -e '.ttl_seconds == 5' coordinator-a.json
+          jq -e '.ttl_seconds == 5' coordinator-b.json
+
+          echo "Initial owner: $owner" > coordinator-evidence.txt
+          echo "Initial generation: $generation" >> coordinator-evidence.txt
+
+          if [ "$owner" = "coordinator-a" ]; then
+            leader=dpc
+            follower_port=8003
+            follower=coordinator-b
+          elif [ "$owner" = "coordinator-b" ]; then
+            leader=coordinator-b
+            follower_port=8000
+            follower=coordinator-a
+          else
+            exit 1
+          fi
+
+          # Перевірка продовження оренди.
+          sleep 7
+
+          get_state "$follower_port" | jq -e \
+            --arg owner "$owner" \
+            --argjson generation "$generation" \
+            '.owner == $owner and .generation == $generation'
+
+          echo "Lease renewal confirmed" >> coordinator-evidence.txt
+
+          # Примусова зупинка власника ролі.
+          start=$(date +%s%3N)
+
+          docker compose kill "$leader"
+
+          transferred=false
+
+          for attempt in $(seq 1 80); do
+            if get_state "$follower_port" > after-failure.json \
+              && jq -e \
+                --arg follower "$follower" \
+                --argjson generation "$generation" \
+                '.owner == $follower and
+                 .generation > $generation and
+                 .is_owner == true' after-failure.json; then
+              transferred=true
+              break
+            fi
+            sleep 0.5
+          done
+
+          test "$transferred" = "true"
+
+          end=$(date +%s%3N)
+
+          echo "New owner: $follower" >> coordinator-evidence.txt
+          echo "New generation: $(jq -r '.generation' after-failure.json)" \
+            >> coordinator-evidence.txt
+
+          echo "Failover time: $((end - start)) ms" \
+            >> coordinator-evidence.txt
+
+          cat coordinator-evidence.txt
+          cat after-failure.json
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr6-coordinator-results
+          path: |
+            coordinator-a.json
+            coordinator-b.json
+            after-failure.json
+            coordinator-evidence.txt
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v

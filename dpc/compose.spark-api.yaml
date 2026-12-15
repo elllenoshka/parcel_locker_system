@@ -1,0 +1,24 @@
+services:
+  spark-data-init:
+    image: spark:4.2.0-java21-python3
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["chmod 1777 /data"]
+    volumes:
+      - spark-data:/data
+
+  dpc:
+    build:
+      context: ./dpc
+      dockerfile: Dockerfile.spark
+    environment:
+      APP_REPORT_JSON_DIR: /data/report-json
+    volumes:
+      - spark-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      spark-master:
+        condition: service_started
+      spark-data-init:
+        condition: service_completed_successfully
