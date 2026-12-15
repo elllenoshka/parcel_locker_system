@@ -3,7 +3,7 @@
 **Тема:** C11 «Поштомати»  
 **Дата огляду:** 26.11.2026  
 **Контракт:** [`web/openapi.yaml`](../../web/openapi.yaml)  
-**Гілка:** `feature/openapi-olena`  
+**Гілка на момент перевірки:** `feature/openapi-olena`  
 **Pull Request:** [№3 — доповнення OpenAPI-контракту](https://github.com/elllenoshka/parcel_locker_system/pull/3)  
 **Версія специфікації:** OpenAPI 3.1.0
 
@@ -32,8 +32,8 @@
 
 1. Відкрити [Swagger Editor](https://editor.swagger.io/).
 2. Обрати **File → Import URL**.
-3. Імпортувати:
-   `https://raw.githubusercontent.com/elllenoshka/parcel_locker_system/feature/openapi-olena/contracts/openapi.yaml`.
+3. Імпортувати історичну версію контракту за фіксованим комітом PR №3:
+   `https://raw.githubusercontent.com/elllenoshka/parcel_locker_system/f2cbcf4d81b0fc770b3ed5acf2dc06d55d78b387/contracts/openapi.yaml`.
 4. Перевірити список маршрутів.
 5. Розгорнути `GET /v1/lockers` і перевірити параметр `size` та значення S, M, L.
 6. Розгорнути `POST /v1/parcels`, перевірити приклади тіла запиту й відповіді `201`, `400`, `404`, `409`, `422`.
@@ -70,4 +70,4 @@ OpenAPI-контракт для Web ЛР1 доповнено та перевір
 
 Надалі потрібно узгодити контракт із базою даних та перевірити його роботу разом із Java-сервером.
 
-Примітка: перевірка від 26.11 описує стан контракту на той час. Пізніше команда додала нові маршрути, тому для актуальної версії потрібна окрема перевірка.
+Примітка: перевірка від 26.11 описує стан контракту на той час. Пізніше команда додала нові маршрути, тому для актуальної версії потрібна окрема перевірка. Актуальний контракт після перенесення: [`web/openapi.yaml`](../../web/openapi.yaml).

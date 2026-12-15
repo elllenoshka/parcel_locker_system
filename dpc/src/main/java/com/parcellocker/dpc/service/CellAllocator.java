@@ -4,12 +4,14 @@ import java.util.Locale;
 import java.util.concurrent.locks.ReentrantLock;
 
 import com.parcellocker.dpc.api.DropOffRequest;
+import com.parcellocker.dpc.api.CoordinatorController;
 import com.parcellocker.dpc.repository.DropOffRepository;
 import com.parcellocker.dpc.repository.LockerCellRepository;
 import com.parcellocker.dpc.repository.LockerCellRepository.Counter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,6 +29,9 @@ public class CellAllocator {
     private final LockerCellRepository cells;
     private final DropOffRepository dropOffs;
 
+    private final FencingService fencing;
+    private final ObjectProvider<CoordinatorController> coordinator;
+
     private final String resourceMode;
     private final long raceDelayMs;
 
@@ -34,12 +39,16 @@ public class CellAllocator {
             PlatformTransactionManager txManager,
             LockerCellRepository cells,
             DropOffRepository dropOffs,
+            FencingService fencing,
+            ObjectProvider<CoordinatorController> coordinator,
             @Value("${app.resource-mode:locked}") String resourceMode,
             @Value("${app.resource-race-delay-ms:0}") long raceDelayMs) {
 
         this.tx = new TransactionTemplate(txManager);
         this.cells = cells;
         this.dropOffs = dropOffs;
+        this.fencing = fencing;
+        this.coordinator = coordinator;
 
         this.resourceMode = resourceMode.trim().toLowerCase(Locale.ROOT);
         this.raceDelayMs = raceDelayMs;
@@ -67,16 +76,29 @@ public class CellAllocator {
      */
     public void allocate(DropOffRequest request) {
 
+        CoordinatorController controller =
+                coordinator.getIfAvailable();
+
+        if (controller != null) {
+            var permit = controller.currentPermit();
+
+            allocateFenced(
+                    request,
+                    permit.owner(),
+                    permit.generation());
+
+            return;
+        }
+
+        // Попередні режими роботи для ЛР1.
         if (resourceMode.equals("unprotected")) {
 
-            // Демонстраційний режим без блокування.
             tx.executeWithoutResult(status ->
                     allocateInTransaction(request, true));
 
             return;
         }
 
-        // Робочий режим: критична секція захищена.
         lock.lock();
 
         try {
@@ -88,10 +110,61 @@ public class CellAllocator {
     }
 
     /**
-     * Перевірка ресурсу та його зміна
+     * Перевірка покоління, зміна ресурсу та запис історії
      * виконуються в одній транзакції.
      */
-    private void allocateInTransaction(
+    void allocateFenced(
+            DropOffRequest request,
+            String owner,
+            long generation) {
+
+        tx.executeWithoutResult(status -> {
+
+            boolean valid =
+                    fencing.checkGeneration(owner, generation);
+
+            var existing = dropOffs.findById(request.dropId())
+                    .orElseThrow();
+
+            boolean pending = "queued".equals(existing.state())
+                    || "processing".equals(existing.state());
+
+            if (!valid) {
+
+                if (pending) {
+                    dropOffs.updateState(
+                            request.dropId(),
+                            "rejected",
+                            "invalid coordinator generation");
+                }
+
+                fencing.recordOperation(
+                        owner,
+                        generation,
+                        request,
+                        false,
+                        "invalid coordinator generation");
+
+                return;
+            }
+
+            if (!pending) {
+                return;
+            }
+
+            boolean accepted =
+                    allocateInTransaction(request, false);
+
+            fencing.recordOperation(
+                    owner,
+                    generation,
+                    request,
+                    accepted,
+                    accepted ? null : "no free cells");
+        });
+    }
+
+    private boolean allocateInTransaction(
             DropOffRequest request,
             boolean demonstrateRace) {
 
@@ -122,22 +195,19 @@ public class CellAllocator {
                     request.dropId()
             );
 
-            return;
+            return false;
         }
 
-        // Затримка лише для демонстрації гонки потоків.
         if (demonstrateRace) {
             pauseForRaceTest();
         }
 
-        // Збільшення лічильника.
         cells.setUsed(
                 request.lockerId(),
                 request.size(),
                 counter.used() + 1
         );
 
-        // Фіксація успішного закладання.
         dropOffs.updateState(
                 request.dropId(),
                 "done",
@@ -149,12 +219,10 @@ public class CellAllocator {
                 request.dropId(),
                 counter.used() + 1
         );
+
+        return true;
     }
 
-    /**
-     * Штучно збільшує вікно гонки потоків.
-     * Використовується тільки в unprotected режимі.
-     */
     private void pauseForRaceTest() {
 
         if (raceDelayMs == 0) {

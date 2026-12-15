@@ -9,7 +9,6 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "app_user")
 public class AppUserEntity {
-
     @Id
     private String id;
 
@@ -24,6 +23,9 @@ public class AppUserEntity {
 
     @Column(nullable = false)
     private String role;
+
+    @Column(name = "phone")
+    private String phone;
 
     protected AppUserEntity() {
     }
@@ -47,4 +49,6 @@ public class AppUserEntity {
     public String getRole() {
         return role;
     }
+
+    public String getPhone() {return phone;}
 }

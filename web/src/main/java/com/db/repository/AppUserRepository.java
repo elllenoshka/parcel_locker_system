@@ -29,4 +29,13 @@ public interface AppUserRepository
             @Param("login") String login,
             @Param("password") String password
     );
+
+    @Query(value = """
+        SELECT phone
+        FROM app_user
+        WHERE id = :userId
+        """, nativeQuery = true)
+    Optional<String> findPhoneByUserId(
+            @Param("userId") String userId
+    );
 }

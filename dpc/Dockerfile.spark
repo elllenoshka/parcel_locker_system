@@ -1,0 +1,28 @@
+FROM maven:3.9-eclipse-temurin-21 AS build
+
+WORKDIR /app
+
+COPY pom.xml .
+COPY src ./src
+COPY analytics/pom.xml ./analytics/pom.xml
+COPY analytics/src ./analytics/src
+
+RUN mvn -B -ntp package -DskipTests
+RUN mvn -B -ntp -f analytics/pom.xml package -DskipTests
+
+FROM spark:4.2.0-java21-python3
+
+USER root
+WORKDIR /app
+
+COPY --from=build /app/target/dpc-0.0.1-SNAPSHOT.jar /app/app.jar
+COPY --from=build /app/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar /app/analytics.jar
+COPY analytics/fixtures /app/fixtures
+
+RUN mkdir -p /data && chown -R 185:0 /app
+
+USER 185
+
+EXPOSE 8000
+
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

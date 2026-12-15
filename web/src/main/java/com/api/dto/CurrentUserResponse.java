@@ -4,5 +4,6 @@ public record CurrentUserResponse(
         String id,
         String login,
         String name,
-        String role
+        String role,
+        String phone
 ) {}
