@@ -39,6 +39,8 @@ tags:
     description: Session login, current user and logout
   - name: Cells
     description: Cell status and staff operations
+  - name: Operations
+    description: Asynchronous operations and their status
 paths:
   /health:
     get:
@@ -716,6 +718,147 @@ paths:
                     detail: If-Match header is required.
                     instance: /v1/parcels/parcel-001
 
+  /v1/parcels/{id}/pickup-codes:
+    post:
+      tags:
+        - Operations
+      summary: Request an asynchronous pickup code
+      description: >
+        Creates an asynchronous operation to issue a pickup code for a parcel.
+        Only the authenticated recipient can request a pickup code.
+        The recipient is identified by matching the authenticated user's phone
+        with the parcel's recipientPhone. The parcel must have status dropped.
+        The operation is initially created with status pending.
+        Repeating the same request with the same Idempotency-Key returns
+        the existing operation. Reusing the key with a different parcel
+        returns 422. The external pickup-code service is not called by this
+        endpoint directly.
+      operationId: requestPickupCode
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Parcel identifier.
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >
+            Unique key for this operation. Repeated requests with the same
+            key and parcel return the previously created operation.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+          example: pickup-code-test-001
+      responses:
+        '202':
+          description: Operation created or an existing operation returned.
+          headers:
+            Location:
+              description: URL of the created or existing operation.
+              schema:
+                type: string
+              example: /v1/operations/cf341999-f2f0-4d31-9e97-5df16f809275
+            Retry-After:
+              description: Recommended polling interval in seconds.
+              schema:
+                type: integer
+              example: 2
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+              example:
+                id: cf341999-f2f0-4d31-9e97-5df16f809275
+                status: pending
+                version: 1
+                result: null
+        '400':
+          description: Idempotency-Key is missing or has an invalid length.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Parcel does not exist, is inaccessible, or the authenticated user is not its recipient with dropped status.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Parcel not found.
+                instance: /v1/parcels/parcel-001/pickup-codes
+        '422':
+          description: Idempotency-Key was already used with a different request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unprocessable Entity
+                status: 422
+                detail: Idempotency-Key was already used with another request
+                instance: /v1/parcels/parcel-001/pickup-codes
+
+  /v1/operations/{id}:
+    get:
+      tags:
+        - Operations
+      summary: Get asynchronous operation status
+      description: >
+        Returns the status of an asynchronous operation.
+        Only the user who created the operation can access it.
+        Returns the same 404 response for non-existent operations
+        and operations owned by another user.
+      operationId: getOperation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Operation identifier.
+          schema:
+            type: string
+          example: cf341999-f2f0-4d31-9e97-5df16f809275
+      responses:
+        '200':
+          description: Operation status retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+              example:
+                id: cf341999-f2f0-4d31-9e97-5df16f809275
+                status: pending
+                version: 1
+                result: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Operation does not exist or is not accessible to the authenticated user.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Operation not found
+                instance: /v1/operations/unknown-operation
   /v1/cells/{id}/service:
     post:
       tags:
@@ -1107,6 +1250,36 @@ components:
           format: date-time
           examples:
             - '2026-11-21T10:00:00Z'
+
+    Operation:
+      type: object
+      required:
+        - id
+        - status
+        - version
+        - result
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique operation identifier.
+        status:
+          type: string
+          enum:
+            - pending
+            - running
+            - succeeded
+            - failed
+        version:
+          type: integer
+          minimum: 1
+          description: Operation version, incremented when its state changes.
+        result:
+          description: Operation result. Null while the operation is pending or running.
+          type:
+            - object
+            - "null"
+          additionalProperties: true
     UpdateRecipientPhoneRequest:
       type: object
       additionalProperties: false

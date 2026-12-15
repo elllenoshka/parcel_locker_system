@@ -1,4 +1,5 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE
+EXTENSION IF NOT EXISTS pgcrypto;
 
 INSERT INTO locker(id, address, tz)
 VALUES ('locker-0001', 'вулиця Сумська, 150', 'Europe/Kyiv'),

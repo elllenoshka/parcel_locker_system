@@ -128,10 +128,6 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             @Param("userId") String userId
     );
 
-
-
-
-
     @Query(value = """
     WITH target AS MATERIALIZED (
         SELECT id, version
@@ -164,7 +160,18 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             @Param("expectedVersion") Long expectedVersion
     );
 
-
-
-
+    @Query(value = """
+    SELECT EXISTS (
+        SELECT 1
+        FROM parcel p
+        JOIN app_user u ON u.phone = p.recipient_phone
+        WHERE p.id = :parcelId
+          AND u.id = :userId
+          AND p.status = 'dropped'
+    )
+    """, nativeQuery = true)
+    boolean isRecipientOfDroppedParcel(
+            @Param("parcelId") String parcelId,
+            @Param("userId") String userId
+    );
 }
