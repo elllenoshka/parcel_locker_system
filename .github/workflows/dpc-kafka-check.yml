@@ -1,0 +1,82 @@
+name: DPC LR5 Kafka check
+
+on:
+  push:
+    branches:
+      - feature/dpc-streaming-olena
+    paths:
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/analytics/fixtures/locker-events.jsonl'
+      - '.github/workflows/dpc-kafka-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/analytics/fixtures/locker-events.jsonl'
+      - '.github/workflows/dpc-kafka-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kafka-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      COMPOSE_FILE: dpc/compose.kafka.yaml
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Compose
+        run: docker compose config --quiet
+
+      - name: Start Kafka
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Create topic
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-topics.sh \
+            --bootstrap-server kafka:9092 \
+            --create \
+            --topic locker-events \
+            --partitions 1 \
+            --replication-factor 1
+
+      - name: Send test events
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-console-producer.sh \
+            --bootstrap-server kafka:9092 \
+            --topic locker-events \
+            < dpc/analytics/fixtures/locker-events.jsonl
+
+      - name: Read test events
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-console-consumer.sh \
+            --bootstrap-server kafka:9092 \
+            --topic locker-events \
+            --from-beginning \
+            --max-messages 7 \
+            --timeout-ms 30000 > received.jsonl
+
+          cat received.jsonl
+
+      - name: Compare events
+        run: |
+          jq -s -e 'length == 7' received.jsonl
+          jq -cS . received.jsonl > actual.jsonl
+          jq -cS . dpc/analytics/fixtures/locker-events.jsonl > expected.jsonl
+          diff -u expected.jsonl actual.jsonl
+          echo "All 7 events received correctly"
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=150
+
+      - name: Stop Kafka
+        if: always()
+        run: docker compose down -v

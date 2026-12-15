@@ -258,7 +258,252 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/reports/main/refresh:
+    post:
+      operationId: refreshMainReport
+      summary: Запустити пакетний Spark-звіт
+      responses:
+        '202':
+          description: Обчислення запущено або вже виконується.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [RUNNING]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
+  /v1/reports/main:
+    get:
+      operationId: getMainReport
+      summary: Отримати стан і результат Spark-звіту
+      responses:
+        '200':
+          description: Стан обчислення та результат.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, items]
+                properties:
+                  status:
+                    type: string
+                    enum: [NOT_READY, RUNNING, READY, FAILED]
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, day, size, address, parcel_count, picked_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        day:
+                          type: string
+                          format: date
+                        size:
+                          type: string
+                          enum: [S, M, L]
+                        address:
+                          type: string
+                        parcel_count:
+                          type: integer
+                          minimum: 0
+                        picked_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/reports/main/reference:
+    get:
+      operationId: getMainReportReference
+      summary: Отримати незалежний еталон без Spark
+      responses:
+        '200':
+          description: Результат незалежного розрахунку на Java.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [lockerId, day, size, address, parcelCount, pickedCount]
+                      properties:
+                        lockerId:
+                          type: string
+                        day:
+                          type: string
+                          format: date
+                        size:
+                          type: string
+                          enum: [S, M, L]
+                        address:
+                          type: string
+                        parcelCount:
+                          type: integer
+                          minimum: 0
+                        pickedCount:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/panel:
+    get:
+      operationId: getPanel
+      summary: Отримати фіналізовані результати потокового розрахунку
+      responses:
+        '200':
+          description: Результати завершених годинних вікон.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, window_start, window_end, drop_count, pickup_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        window_start:
+                          type: string
+                          format: date-time
+                        window_end:
+                          type: string
+                          format: date-time
+                        drop_count:
+                          type: integer
+                          minimum: 0
+                        pickup_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/panel/batch:
+    get:
+      operationId: getPanelBatch
+      summary: Отримати незалежний пакетний розрахунок
+      responses:
+        '200':
+          description: Результати пакетного розрахунку на Java.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [locker_id, window_start, window_end, drop_count, pickup_count]
+                      properties:
+                        locker_id:
+                          type: string
+                        window_start:
+                          type: string
+                          format: date-time
+                        window_end:
+                          type: string
+                          format: date-time
+                        drop_count:
+                          type: integer
+                          minimum: 0
+                        pickup_count:
+                          type: integer
+                          minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/coordinator:
+    get:
+      operationId: getCoordinator
+      summary: Отримати стан координатора
+      description: Доступний у режимі координації через etcd.
+      responses:
+        '200':
+          description: Поточний власник ролі та покоління.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [owner, generation, instance, is_owner, ttl_seconds]
+                properties:
+                  owner:
+                    type: [string, 'null']
+                  generation:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                  instance:
+                    type: string
+                  is_owner:
+                    type: boolean
+                  ttl_seconds:
+                    type: integer
+                    enum: [5]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/history:
+    get:
+      operationId: getCoordinatorHistory
+      summary: Отримати історію операцій координаторів
+      responses:
+        '200':
+          description: Історія реєстрації поколінь та операцій із ресурсом.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, owner, generation, registered_generation, event_type, drop_id, locker_id, size, reason, created_at]
+                      properties:
+                        id:
+                          type: integer
+                          format: int64
+                        owner:
+                          type: string
+                        generation:
+                          type: integer
+                          format: int64
+                        registered_generation:
+                          type: integer
+                          format: int64
+                        event_type:
+                          type: string
+                          enum: [registered, accepted, rejected]
+                        drop_id:
+                          type: [string, 'null']
+                        locker_id:
+                          type: [string, 'null']
+                        size:
+                          type: [string, 'null']
+                        reason:
+                          type: [string, 'null']
+                        created_at:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
 components:
   securitySchemes:
