@@ -1,10 +1,7 @@
 
 package com.service;
 
-import com.api.dto.CreateParcelRequest;
-import com.api.dto.CreateParcelResponse;
-import com.api.dto.ParcelItemResponse;
-import com.api.dto.ParcelPageResponse;
+import com.api.dto.*;
 import com.db.projection.ParcelListRow;
 import com.db.repository.ParcelRepository;
 import org.springframework.http.HttpStatus;
@@ -18,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class ParcelService {
@@ -145,6 +143,74 @@ public class ParcelService {
                 row.getExpiresAt()
         );
     }
+
+
+    public ParcelWithVersion getParcelWithVersion(
+            String senderId,
+            String parcelId
+    ) {
+        ParcelListRow row = parcelRepository
+                .findParcelByIdAndSenderId(parcelId, senderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Parcel not found."
+                ));
+
+        ParcelItemResponse response = new ParcelItemResponse(
+                row.getId(),
+                row.getLockerId(),
+                row.getCellId(),
+                row.getRecipientPhone(),
+                row.getWeightG(),
+                row.getSize(),
+                row.getStatus(),
+                row.getCreatedAt(),
+                row.getExpiresAt()
+        );
+
+        return new ParcelWithVersion(response, row.getVersion());
+    }
+
+    @Transactional
+    public Long updateRecipientPhone(
+            String senderId,
+            String parcelId,
+            String recipientPhone,
+            Long expectedVersion
+    ) {
+        Map<String, Object> result =
+                parcelRepository.updateRecipientPhoneIfVersionMatches(
+                        parcelId,
+                        senderId,
+                        recipientPhone,
+                        expectedVersion
+                );
+
+        String status = (String) result.get("result");
+
+        if ("NOT_FOUND".equals(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Parcel not found."
+            );
+        }
+
+        if ("STALE".equals(status)) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "Parcel version is outdated."
+            );
+        }
+
+        if (!"UPDATED".equals(status)) {
+            throw new IllegalStateException(
+                    "Unexpected parcel update result."
+            );
+        }
+
+        return ((Number) result.get("version")).longValue();
+    }
+
 
     private String calculateRequestHash(CreateParcelRequest request) {
         String canonicalRequest = String.join(

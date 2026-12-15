@@ -14,9 +14,13 @@ info:
 
     Passwords must travel over HTTPS outside local development and must not be logged.
 
-    The CSRF protection mechanism for state-changing requests must be agreed before deployment;
-
-    this draft does not define a CSRF token endpoint or header.
+    State-changing requests (POST, PUT, PATCH, DELETE) are protected
+    
+    by server-side CSRF checks. The server requires the exact allowed Origin
+    
+    and rejects requests with Sec-Fetch-Site: cross-site.
+    
+    Requests without a valid Origin are rejected with 403 Forbidden.
 
     '
 servers:
@@ -33,6 +37,8 @@ tags:
     description: Parcel reservation operations
   - name: Auth
     description: Session login, current user and logout
+  - name: Cells
+    description: Cell status and staff operations
 paths:
   /health:
     get:
@@ -102,8 +108,7 @@ paths:
       tags:
         - Parcels
       summary: Get parcels
-      description: Returns parcels created by the authenticated user. Parcels are ordered by createdAt
-        descending and then by id descending. The cursor is opaque and is used to retrieve the next page.
+      description: Returns parcels accessible to the authenticated user. Regular users can access only parcels they created. Staff members can access all parcels. Parcels are ordered by createdAt descending and then by id descending. The cursor is opaque and is used to retrieve the next page.
       operationId: listParcels
       parameters:
         - name: limit
@@ -299,6 +304,21 @@ paths:
                     status: 400
                     detail: Request body contains invalid JSON.
                     instance: /v1/parcels
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/parcels
         '404':
           description: Locker or referenced resource not found.
           headers:
@@ -400,8 +420,6 @@ paths:
                     status: 422
                     detail: Parcel size must not be blank.
                     instance: /v1/parcels
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '502':
           description: >
             Bad Gateway. The upstream application terminated before returning
@@ -431,7 +449,7 @@ paths:
       tags:
         - Parcels
       summary: Get parcel by ID
-      description: Returns a parcel accessible to the current user.
+      description: Returns a parcel accessible to the authenticated user. Regular users can access only their own parcels. Staff members can access any parcel. Returns the same 404 response for inaccessible and non-existent parcels.
       operationId: getParcelById
       parameters:
         - name: id
@@ -447,6 +465,12 @@ paths:
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
+            ETag:
+              description: Current version of the parcel resource. Send this value in the If-Match header when updating the parcel.
+              schema:
+                type: string
+                pattern: '^"[0-9]+"$'
+              example: '"2"'
           content:
             application/json:
               schema:
@@ -464,6 +488,8 @@ paths:
                     status: held
                     createdAt: '2026-11-20T10:00:00Z'
                     expiresAt: '2026-11-21T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           description: Parcel not found or not accessible to the user.
           headers:
@@ -479,8 +505,257 @@ paths:
                 status: 404
                 detail: Parcel not found.
                 instance: /v1/parcels/00000000-0000-0000-0000-000000000000
+    patch:
+      tags:
+        - Parcels
+      summary: Update parcel recipient phone
+      description: >
+        Updates only the recipient phone number of a parcel owned by the
+        authenticated user. The If-Match header must contain the current
+        ETag version returned by GET /v1/parcels/{id}.
+        The update and version check are performed atomically.
+        A successful update increments the parcel version and returns
+        the new ETag.
+      operationId: updateParcelRecipientPhone
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the parcel to update.
+          schema:
+            type: string
+          example: d8f24272-0dc7-4e23-a5b5-2fe4ccb05d53
+        - name: If-Match
+          in: header
+          required: false
+          description: >
+            Current parcel ETag, including quotation marks.
+            If omitted, the server returns 428.
+          schema:
+            type: string
+            pattern: '^"[0-9]+"$'
+          example: '"2"'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecipientPhoneRequest'
+            examples:
+              updatePhone:
+                summary: Update recipient phone
+                value:
+                  recipientPhone: '+380501234567'
+              clearPhone:
+                summary: Clear recipient phone
+                value:
+                  recipientPhone: null
+      responses:
+        '200':
+          description: Recipient phone updated successfully.
+          headers:
+            ETag:
+              description: New parcel version after the update.
+              schema:
+                type: string
+              example: '"3"'
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParcelListItem'
+        '400':
+          description: Invalid If-Match header or malformed request.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidIfMatch:
+                  summary: If-Match does not contain a quoted version number
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: If-Match must contain a quoted version number.
+                    instance: /v1/parcels/parcel-001
+                invalidJson:
+                  summary: Request body contains invalid JSON
+                  value:
+                    type: about:blank
+                    title: Bad Request
+                    status: 400
+                    detail: Request body contains invalid JSON.
+                    instance: /v1/parcels/parcel-001
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/parcels/parcel-001
+        '404':
+          description: Parcel not found or not accessible to the authenticated user.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                parcelNotFound:
+                  summary: Parcel does not exist or belongs to another user
+                  value:
+                    type: about:blank
+                    title: Not Found
+                    status: 404
+                    detail: Parcel not found.
+                    instance: /v1/parcels/parcel-001
+        '412':
+          description: The supplied ETag is outdated.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                staleVersion:
+                  summary: Parcel version has changed
+                  value:
+                    type: about:blank
+                    title: Precondition Failed
+                    status: 412
+                    detail: Parcel version is outdated.
+                    instance: /v1/parcels/parcel-001
+        '422':
+          description: Request body has an invalid structure or recipient phone is invalid.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidPhone:
+                  summary: Recipient phone has an invalid format
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Recipient phone must contain 13 digits and must start with +380.
+                    instance: /v1/parcels/parcel-001
+                unknownProperty:
+                  summary: Request contains a protected or unknown property
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Request body has an invalid structure.
+                    instance: /v1/parcels/parcel-001
+        '428':
+          description: If-Match header is required.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                missingIfMatch:
+                  summary: If-Match header is missing
+                  value:
+                    type: about:blank
+                    title: Precondition Required
+                    status: 428
+                    detail: If-Match header is required.
+                    instance: /v1/parcels/parcel-001
+
+  /v1/cells/{id}/service:
+    post:
+      tags:
+        - Cells
+      summary: Take a cell out of service
+      description: >
+        Allows staff members to take a free cell out of service.
+        Only users with the staff role can perform this operation.
+      operationId: takeCellOutOfService
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Cell identifier.
+          schema:
+            type: string
+
+      responses:
+        '204':
+          description: Cell successfully taken out of service.
+        '401':
+          description: A valid session is required.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: A valid session is required.
+                instance: /v1/cells/c01-01/service
+        '403':
+          description: Request rejected by CSRF protection due to an invalid Origin or Sec-Fetch-Site, or because the authenticated user does not have the staff role.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Only staff can take a cell out of service.
+                instance: /v1/cells/c01-01/service
+        '404':
+          description: Cell not found.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Cell not found.
+                instance: /v1/cells/nonexistent-cell/service
+        '409':
+          description: Only a free cell can be taken out of service.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Conflict
+                status: 409
+                detail: Only a free cell can be taken out of service.
+                instance: /v1/cells/c01-01/service
+
+
   /v1/auth/login:
     post:
       tags:
@@ -536,6 +811,18 @@ paths:
                 status: 401
                 detail: Incorrect login or password.
                 instance: /v1/auth/login
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/auth/login
   /v1/me:
     get:
       tags:
@@ -577,6 +864,18 @@ paths:
                 example: 'JSESSIONID=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Forbidden
+                status: 403
+                detail: Request rejected by CSRF protection.
+                instance: /v1/auth/logout
 components:
   headers:
     X-Request-ID:
@@ -776,6 +1075,21 @@ components:
           format: date-time
           examples:
             - '2026-11-21T10:00:00Z'
+    UpdateRecipientPhoneRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - recipientPhone
+      properties:
+        recipientPhone:
+          type:
+            - string
+            - 'null'
+          pattern: '^\+380[0-9]{9}$'
+          description: >
+            Recipient phone number in Ukrainian international format.
+            Null is allowed because recipientPhone is optional.
+          example: '+380501234567'
     Problem:
       type: object
       description: Problem Details response.

@@ -18,6 +18,8 @@ public interface ParcelListRow {
 
     String getStatus();
 
+    Long getVersion();
+
     Instant getCreatedAt();
 
     Instant getExpiresAt();
