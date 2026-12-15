@@ -428,6 +428,83 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/coordinator:
+    get:
+      operationId: getCoordinator
+      summary: Отримати стан координатора
+      description: Доступний у режимі координації через etcd.
+      responses:
+        '200':
+          description: Поточний власник ролі та покоління.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [owner, generation, instance, is_owner, ttl_seconds]
+                properties:
+                  owner:
+                    type: [string, 'null']
+                  generation:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                  instance:
+                    type: string
+                  is_owner:
+                    type: boolean
+                  ttl_seconds:
+                    type: integer
+                    enum: [5]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/history:
+    get:
+      operationId: getCoordinatorHistory
+      summary: Отримати історію операцій координаторів
+      responses:
+        '200':
+          description: Історія реєстрації поколінь та операцій із ресурсом.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, owner, generation, registered_generation, event_type, drop_id, locker_id, size, reason, created_at]
+                      properties:
+                        id:
+                          type: integer
+                          format: int64
+                        owner:
+                          type: string
+                        generation:
+                          type: integer
+                          format: int64
+                        registered_generation:
+                          type: integer
+                          format: int64
+                        event_type:
+                          type: string
+                          enum: [registered, accepted, rejected]
+                        drop_id:
+                          type: [string, 'null']
+                        locker_id:
+                          type: [string, 'null']
+                        size:
+                          type: [string, 'null']
+                        reason:
+                          type: [string, 'null']
+                        created_at:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
 components:
   securitySchemes:
     apiToken:

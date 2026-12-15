@@ -1,0 +1,325 @@
+name: DPC LR6 Coordinator API check
+
+on:
+  push:
+    branches:
+      - feature/dpc-etcd-olena
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - '.github/workflows/dpc-coordinator-api-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - '.github/workflows/dpc-coordinator-api-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coordinator-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_FILE: compose.yaml:dpc/compose.etcd.yaml:dpc/compose.coordinators.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr6-api
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate configuration
+        run: docker compose config --quiet
+
+      - name: Start services
+        run: |
+          docker compose up -d --build \
+            etcd dpc coordinator-b
+
+      - name: Check allocation and failover
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          get() {
+            curl -fsS --max-time 3 \
+              -H "Authorization: Bearer dev-token" \
+              "http://localhost:$1/v1/$2"
+          }
+
+          wait_registered() {
+            local port="$1"
+            local owner="$2"
+            local generation="$3"
+
+            for attempt in $(seq 1 60); do
+              if get "$port" history | jq -e \
+                --arg owner "$owner" \
+                --argjson generation "$generation" \
+                '[.items[] |
+                  select(.event_type == "registered")] |
+                  last |
+                  .owner == $owner and
+                  .generation == $generation' > /dev/null; then
+                sleep 1
+                return 0
+              fi
+              sleep 1
+            done
+
+            return 1
+          }
+
+          submit() {
+            local port="$1"
+            local id="$2"
+
+            jq -n --arg id "$id" \
+              '{
+                drop_id: $id,
+                parcel_id: ("parcel-" + $id),
+                locker_id: "locker-check",
+                size: "M"
+              }' > request.json
+
+            code=$(curl -fsS --max-time 5 \
+              -o response.json \
+              -w '%{http_code}' \
+              -X POST \
+              -H "Authorization: Bearer dev-token" \
+              -H "Content-Type: application/json" \
+              --data @request.json \
+              "http://localhost:$port/v1/drop-offs")
+
+            test "$code" = "202"
+          }
+
+          wait_state() {
+            local port="$1"
+            local id="$2"
+            local expected="$3"
+
+            for attempt in $(seq 1 60); do
+              if get "$port" "drop-offs/$id" > "$id.json"; then
+                state=$(jq -r '.state' "$id.json")
+
+                if [ "$state" = "$expected" ]; then
+                  cat "$id.json"
+                  return 0
+                fi
+
+                case "$state" in
+                  done|rejected|failed)
+                    cat "$id.json"
+                    return 1
+                    ;;
+                esac
+              fi
+              sleep 1
+            done
+
+            return 1
+          }
+
+          check_resource() {
+            local port="$1"
+            local expected="$2"
+
+            get "$port" locker-cells/locker-check \
+              > resource.json
+
+            jq -e --argjson expected "$expected" '
+              .invariant_ok == true and
+              (.cells | any(
+                .size == "M" and
+                .used == $expected and
+                .done == $expected
+              ))
+            ' resource.json
+          }
+
+          ready=false
+
+          for attempt in $(seq 1 90); do
+            if get 8000 coordinator > before-a.json \
+              && get 8003 coordinator > before-b.json \
+              && jq -e '.generation > 0' before-a.json \
+              && jq -e '.generation > 0' before-b.json; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          test "$ready" = "true"
+
+          owner=$(jq -r '.owner' before-a.json)
+          generation=$(jq -r '.generation' before-a.json)
+
+          jq -e --arg owner "$owner" \
+            --argjson generation "$generation" \
+            '.owner == $owner and
+             .generation == $generation' before-b.json
+
+          jq -s -e \
+            'map(select(.is_owner == true)) | length == 1' \
+            before-a.json before-b.json
+
+          if [ "$owner" = "coordinator-a" ]; then
+            leader=dpc
+            leader_port=8000
+            follower=coordinator-b
+            follower_port=8003
+          elif [ "$owner" = "coordinator-b" ]; then
+            leader=coordinator-b
+            leader_port=8003
+            follower=coordinator-a
+            follower_port=8000
+          else
+            exit 1
+          fi
+
+          wait_registered "$leader_port" "$owner" "$generation"
+
+          echo "Initial owner: $owner" > api-evidence.txt
+          echo "Initial generation: $generation" >> api-evidence.txt
+
+          check_resource "$leader_port" 0
+
+          echo "Allocation by current owner"
+
+          submit "$leader_port" lr6-api-first
+          wait_state "$leader_port" lr6-api-first done
+          check_resource "$leader_port" 1
+
+          echo "Allocation by standby coordinator"
+
+          submit "$follower_port" lr6-api-rejected
+          wait_state "$follower_port" lr6-api-rejected rejected
+
+          jq -e \
+            '.reason == "invalid coordinator generation"' \
+            lr6-api-rejected.json
+
+          check_resource "$leader_port" 1
+
+          echo "Stop current owner"
+
+          start=$(date +%s%3N)
+
+          docker compose kill "$leader"
+
+          transferred=false
+
+          for attempt in $(seq 1 80); do
+            if get "$follower_port" coordinator > after.json \
+              && jq -e \
+                --arg follower "$follower" \
+                --argjson generation "$generation" \
+                '.owner == $follower and
+                 .generation > $generation and
+                 .is_owner == true' after.json; then
+              transferred=true
+              break
+            fi
+            sleep 0.5
+          done
+
+          test "$transferred" = "true"
+
+          end=$(date +%s%3N)
+
+          new_generation=$(jq -r '.generation' after.json)
+
+          wait_registered \
+            "$follower_port" "$follower" "$new_generation"
+
+          echo "New owner: $follower" >> api-evidence.txt
+          echo "New generation: $new_generation" >> api-evidence.txt
+          echo "Failover time: $((end - start)) ms" >> api-evidence.txt
+
+          echo "Allocation by new owner"
+
+          submit "$follower_port" lr6-api-second
+          wait_state "$follower_port" lr6-api-second done
+
+          check_resource "$follower_port" 2
+
+          echo "Repeated request"
+
+          submit "$follower_port" lr6-api-second
+          wait_state "$follower_port" lr6-api-second done
+
+          sleep 2
+
+          check_resource "$follower_port" 2
+
+          echo "Check operation history"
+
+          get "$follower_port" history > history.json
+
+          jq -e \
+            --arg owner "$owner" \
+            --arg follower "$follower" \
+            --argjson old "$generation" \
+            --argjson new "$new_generation" '
+              .items as $rows |
+              ([$rows[] |
+                select(.event_type == "accepted")] |
+                length) == 2 and
+              ([$rows[] |
+                select(.event_type == "rejected")] |
+                length) == 1 and
+              ([$rows[] |
+                select(.event_type == "accepted" and
+                  .generation != .registered_generation)] |
+                length) == 0 and
+              ([$rows[] |
+                select(.drop_id == "lr6-api-first" and
+                  .event_type == "accepted" and
+                  .owner == $owner and
+                  .generation == $old)] |
+                length) == 1 and
+              ([$rows[] |
+                select(.drop_id == "lr6-api-second" and
+                  .event_type == "accepted" and
+                  .owner == $follower and
+                  .generation == $new)] |
+                length) == 1
+            ' history.json
+
+          echo "Accepted operations: 2" >> api-evidence.txt
+          echo "Rejected operations: 1" >> api-evidence.txt
+          echo "Invalid accepted operations: 0" >> api-evidence.txt
+          echo "Resource invariant: OK" >> api-evidence.txt
+
+          cat history.json
+          cat resource.json
+          cat api-evidence.txt
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr6-api-results
+          path: |
+            before-a.json
+            before-b.json
+            after.json
+            lr6-api-first.json
+            lr6-api-rejected.json
+            lr6-api-second.json
+            history.json
+            resource.json
+            api-evidence.txt
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
