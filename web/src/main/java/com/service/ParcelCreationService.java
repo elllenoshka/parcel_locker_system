@@ -125,6 +125,17 @@ public class ParcelCreationService {
 
         idempotencyRequestRepository.save(idempotencyRequest);
 
+        String senderPhone = appUserRepository.findPhoneByUserId(senderId)
+                .orElse(null);
+
+        if (request.recipientPhone() != null
+                && request.recipientPhone().equals(senderPhone)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Sender phone and recipient phone must be different."
+            );
+        }
+
         CellEntity cell = cellRepository
                 .findAvailableCellForUpdate(
                         request.lockerId(),

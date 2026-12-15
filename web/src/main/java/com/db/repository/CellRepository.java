@@ -3,8 +3,10 @@ package com.db.repository;
 import com.db.entity.CellEntity;
 import com.db.projection.LockerFreeCells;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -56,4 +58,15 @@ public interface CellRepository extends JpaRepository<CellEntity, String> {
             @Param("lockerId") String lockerId,
             @Param("size") String size
     );
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+    UPDATE cell
+    SET status = 'out_of_service',
+        version = version + 1
+    WHERE id = :cellId
+      AND status = 'free'
+    """, nativeQuery = true)
+    int takeOutOfService(@Param("cellId") String cellId);
 }

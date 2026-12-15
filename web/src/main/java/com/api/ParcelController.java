@@ -1,10 +1,7 @@
 
 package com.api;
 
-import com.api.dto.CreateParcelRequest;
-import com.api.dto.CreateParcelResponse;
-import com.api.dto.ParcelItemResponse;
-import com.api.dto.ParcelPageResponse;
+import com.api.dto.*;
 import com.service.ParcelService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -78,6 +75,7 @@ public class ParcelController {
         return ResponseEntity.ok(response);
     }
 
+
     @GetMapping("/{id}")
     public ResponseEntity<ParcelItemResponse> getParcelById(
             HttpSession session,
@@ -85,9 +83,56 @@ public class ParcelController {
     ) {
         String senderId = getUserId(session);
 
-        ParcelItemResponse response = parcelService.getParcelById(senderId, id);
-        return ResponseEntity.ok(response);
+        ParcelWithVersion result =
+                parcelService.getParcelWithVersion(senderId, id);
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.ETAG, "\"" + result.version() + "\"")
+                .body(result.response());
     }
+
+
+    @PatchMapping("/{id}")
+    public ResponseEntity<ParcelItemResponse> updateRecipientPhone(
+            HttpSession session,
+            @PathVariable String id,
+            @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+            @Valid @RequestBody UpdateRecipientPhoneRequest request
+    ) {
+        String senderId = getUserId(session);
+
+        if (ifMatch == null || ifMatch.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_REQUIRED,
+                    "If-Match header is required."
+            );
+        }
+
+        if (!ifMatch.matches("\"[0-9]+\"")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "If-Match must contain a quoted version number."
+            );
+        }
+
+        Long expectedVersion = Long.parseLong(
+                ifMatch.substring(1, ifMatch.length() - 1)
+        );
+
+        Long newVersion = parcelService.updateRecipientPhone(
+                senderId,
+                id,
+                request.recipientPhone(),
+                expectedVersion
+        );
+
+        ParcelItemResponse response = parcelService.getParcelById(senderId, id);
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.ETAG, "\"" + newVersion + "\"")
+                .body(response);
+    }
+
 
     private String getUserId(HttpSession session) {
         String userId = (String) session.getAttribute("userId");
