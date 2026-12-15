@@ -108,7 +108,17 @@ paths:
       tags:
         - Parcels
       summary: Get parcels
-      description: Returns parcels accessible to the authenticated user. Regular users can access only parcels they created. Staff members can access all parcels. Parcels are ordered by createdAt descending and then by id descending. The cursor is opaque and is used to retrieve the next page.
+      description: >
+        Returns parcels accessible to the authenticated user.
+        Regular users can access parcels they created as senders
+        and parcels addressed to them as recipients.
+        Recipient access is determined by matching the parcel's
+        recipientPhone with the authenticated user's phone number
+        stored in app_user.
+        Staff members can access all parcels.
+        Parcels are ordered by createdAt descending and then by id
+        descending. The cursor is opaque and is used to retrieve
+        the next page.
       operationId: listParcels
       parameters:
         - name: limit
@@ -306,7 +316,6 @@ paths:
                     instance: /v1/parcels
         '401':
           $ref: '#/components/responses/Unauthorized'
-
         '403':
           description: Request rejected by CSRF protection because Origin is not allowed or Sec-Fetch-Site is cross-site.
           content:
@@ -337,7 +346,10 @@ paths:
                     detail: The specified locker was not found.
                     instance: /v1/parcels
         '409':
-          description: Conflict. The request cannot be completed because a suitable free cell is unavailable or the same Idempotency-Key is currently being processed.
+          description:
+            Conflict. The request cannot be completed because a suitable free cell
+            is unavailable, the same Idempotency-Key is currently being processed,
+            or the sender phone number matches the recipient phone number.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -361,6 +373,14 @@ paths:
                     title: Conflict
                     status: 409
                     detail: A request with this Idempotency-Key is still processing.
+                    instance: /v1/parcels
+                sameSenderAndRecipientPhone:
+                  summary: Sender and recipient phone numbers are identical
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: Sender phone and recipient phone must be different.
                     instance: /v1/parcels
         '422':
           description: Request data is syntactically valid but semantically invalid.
@@ -444,12 +464,22 @@ paths:
                 </body>
                 </html>
 
+
   /v1/parcels/{id}:
     get:
       tags:
         - Parcels
       summary: Get parcel by ID
-      description: Returns a parcel accessible to the authenticated user. Regular users can access only their own parcels. Staff members can access any parcel. Returns the same 404 response for inaccessible and non-existent parcels.
+      description: >
+        Returns a parcel accessible to the authenticated user.
+        Regular users can access parcels they created as senders
+        and parcels addressed to them as recipients.
+        Recipient access is determined by matching the parcel's
+        recipientPhone with the authenticated user's phone number
+        stored in app_user.
+        Staff members can access any parcel.
+        Returns the same 404 response for inaccessible and
+        non-existent parcels.
       operationId: getParcelById
       parameters:
         - name: id
@@ -786,6 +816,7 @@ paths:
                 login: user1
                 name: Demo User
                 role: user
+                phone: '+380501234567'
           headers:
             Set-Cookie:
               description: Server session cookie. JSESSIONID is proposed; confirm the name. HttpOnly is
@@ -841,6 +872,7 @@ paths:
                 login: user1
                 name: Demo User
                 role: user
+                phone: '+380501234567'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /v1/auth/logout:
@@ -1141,6 +1173,7 @@ components:
         - login
         - name
         - role
+        - phone
       properties:
         id:
           type: string
@@ -1153,6 +1186,12 @@ components:
           enum:
             - user
             - staff
+        phone:
+          type:
+            - string
+            - "null"
+          description: User phone number used to identify parcels addressed to this user.
+          example: '+380501234567'
   securitySchemes:
     sessionCookie:
       type: apiKey

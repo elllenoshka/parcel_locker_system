@@ -28,12 +28,19 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             FROM parcel p
             JOIN cell c ON c.id = p.cell_id
             WHERE EXISTS (
-                          SELECT 1
-                          FROM app_user u
-                          WHERE u.id = :userId
-                            AND u.role = 'staff'
-                      )
-                      OR p.sender_id = :userId
+                    SELECT 1
+                    FROM app_user u
+                    WHERE u.id = :userId AND u.role = 'staff'
+                )
+                OR p.sender_id = :userId
+                OR (
+                        p.recipient_phone IS NOT NULL
+                        AND p.recipient_phone = (
+                            SELECT u.phone
+                            FROM app_user u
+                            WHERE u.id = :userId AND u.phone IS NOT NULL
+                        )
+                    )
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT :fetchLimit
             """, nativeQuery = true)
@@ -56,14 +63,22 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                 p.expires_at AS "expiresAt"
             FROM parcel p
             JOIN cell c ON c.id = p.cell_id
-            WHERE (EXISTS (
-                          SELECT 1
-                          FROM app_user u
-                          WHERE u.id = :userId
-                            AND u.role = 'staff'
-                      )
-                      OR p.sender_id = :userId)
-              AND (p.created_at, p.id) < (:cursorCreatedAt, :cursorId)
+            WHERE (
+                EXISTS (
+                    SELECT 1
+                    FROM app_user u
+                    WHERE u.id = :userId AND u.role = 'staff'
+                )
+                OR p.sender_id = :userId
+                OR (
+                    p.recipient_phone IS NOT NULL
+                    AND p.recipient_phone = (
+                        SELECT u.phone
+                        FROM app_user u
+                        WHERE u.id = :userId AND u.phone IS NOT NULL
+                    )
+                )
+            ) AND (p.created_at, p.id) < (:cursorCreatedAt, :cursorId)
             ORDER BY p.created_at DESC, p.id DESC
             LIMIT :fetchLimit
             """, nativeQuery = true)
@@ -93,15 +108,24 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
                   EXISTS (
                       SELECT 1
                       FROM app_user u
-                      WHERE u.id = :senderId
+                      WHERE u.id = :userId
                         AND u.role = 'staff'
                   )
-                  OR p.sender_id = :senderId
+                  OR p.sender_id = :userId
+                  OR (
+                        p.recipient_phone IS NOT NULL
+                        AND p.recipient_phone = (
+                            SELECT u.phone
+                            FROM app_user u
+                            WHERE u.id = :userId
+                            AND u.phone IS NOT NULL
+                        )
+                  )
               )
             """, nativeQuery = true)
-    Optional<ParcelListRow> findParcelByIdAndSenderId(
+    Optional<ParcelListRow> findParcelByIdAndUserId(
             @Param("parcelId") String parcelId,
-            @Param("senderId") String senderId
+            @Param("userId") String userId
     );
 
 
@@ -113,7 +137,7 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
         SELECT id, version
         FROM parcel
         WHERE id = :parcelId
-          AND sender_id = :senderId
+          AND sender_id = :userId
         FOR UPDATE
     ),
     updated AS (
@@ -135,7 +159,7 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
     """, nativeQuery = true)
     Map<String, Object> updateRecipientPhoneIfVersionMatches(
             @Param("parcelId") String parcelId,
-            @Param("senderId") String senderId,
+            @Param("userId") String userId,
             @Param("recipientPhone") String recipientPhone,
             @Param("expectedVersion") Long expectedVersion
     );
