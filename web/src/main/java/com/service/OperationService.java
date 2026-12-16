@@ -2,8 +2,12 @@ package com.service;
 
 
 import com.db.entity.OperationEntity;
+import com.db.entity.OutboxEventEntity;
 import com.db.repository.OperationRepository;
+import com.db.repository.OutboxEventRepository;
 import com.db.repository.ParcelRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.http.HttpStatus;
@@ -26,16 +30,22 @@ public class OperationService {
 
     private final OperationRepository operationRepository;
     private final ParcelRepository parcelRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper;
 
     @PersistenceContext
     private EntityManager entityManager;
 
     public OperationService(
             OperationRepository operationRepository,
-            ParcelRepository parcelRepository
+            ParcelRepository parcelRepository,
+            OutboxEventRepository outboxEventRepository,
+            ObjectMapper objectMapper
     ) {
         this.operationRepository = operationRepository;
         this.parcelRepository = parcelRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -106,7 +116,32 @@ public class OperationService {
         operation.setCreatedAt(now);
         operation.setUpdatedAt(now);
 
-        return operationRepository.save(operation);
+        OperationEntity result = operationRepository.save(operation);
+        try {
+            String payload = objectMapper.writeValueAsString(
+                    java.util.Map.of(
+                            "operationId", operation.getId(),
+                            "parcelId", parcelId,
+                            "operationType", OPERATION_TYPE
+                    )
+            );
+
+            OutboxEventEntity event = new OutboxEventEntity(
+                    java.util.UUID.randomUUID().toString(),
+                    operation.getId(),
+                    "pickup_code.issue.requested",
+                    "operation",
+                    operation.getId(),
+                    operation.getVersion(),
+                    payload
+            );
+
+            outboxEventRepository.save(event);
+
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to create outbox event", e);
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
