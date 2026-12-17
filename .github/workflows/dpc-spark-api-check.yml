@@ -1,0 +1,142 @@
+name: DPC LR4 Spark API check
+
+on:
+  push:
+    branches:
+      - feature/dpc-spark-olena
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-spark-api-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-spark-api-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spark-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      COMPOSE_FILE: compose.yaml:dpc/compose.spark.yaml:dpc/compose.spark-api.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr4-test
+      API_URL: http://localhost:8000/v1/reports/main
+      API_TOKEN: dev-token
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Compose
+        run: docker compose config --quiet
+
+      - name: Start DPC and Spark
+        run: |
+          docker compose up -d --build \
+            spark-worker-1 spark-worker-2 dpc
+
+      - name: Wait for services
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://localhost:8000/health \
+              && curl -fsS http://localhost:8088/json/ \
+                | jq -e '.aliveworkers == 2'; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Check initial report status
+        run: |
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            "$API_URL" | jq -e '.status == "NOT_READY"'
+
+      - name: Start Spark report through API
+        run: |
+          code=$(curl -fsS -o refresh.json -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer $API_TOKEN" \
+            "$API_URL/refresh")
+
+          test "$code" = "202"
+          cat refresh.json
+          jq -e '.status == "RUNNING"' refresh.json
+
+      - name: Wait for report
+        run: |
+          for attempt in $(seq 1 180); do
+            curl -fsS \
+              -H "Authorization: Bearer $API_TOKEN" \
+              "$API_URL" > spark-report.json
+
+            status=$(jq -r '.status' spark-report.json)
+            echo "Report status: $status"
+
+            if [ "$status" = "READY" ]; then
+              cat spark-report.json
+              exit 0
+            fi
+
+            if [ "$status" = "FAILED" ]; then
+              exit 1
+            fi
+
+            sleep 3
+          done
+          exit 1
+
+      - name: Get independent reference
+        run: |
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            "$API_URL/reference" > reference.json
+
+          cat reference.json
+
+      - name: Compare Spark and reference
+        run: |
+          jq -S '.items | sort_by(.locker_id, .day, .size)' \
+            spark-report.json > spark-sorted.json
+
+          jq -S '.items | map({
+            locker_id: .lockerId,
+            day: .day,
+            size: .size,
+            address: .address,
+            parcel_count: .parcelCount,
+            picked_count: .pickedCount
+          }) | sort_by(.locker_id, .day, .size)' \
+            reference.json > reference-sorted.json
+
+          diff -u reference-sorted.json spark-sorted.json
+
+          jq -e '
+            (.items | length) == 7 and
+            ([.items[].parcel_count] | add) == 8 and
+            ([.items[].picked_count] | add) == 6
+          ' spark-report.json
+
+          echo "Spark report matches reference"
+
+      - name: Save report results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr4-results
+          path: |
+            spark-report.json
+            reference.json
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v

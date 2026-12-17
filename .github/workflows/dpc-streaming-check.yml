@@ -1,0 +1,155 @@
+name: DPC LR5 Streaming check
+
+on:
+  push:
+    branches:
+      - feature/dpc-streaming-olena
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-streaming-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-streaming-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  streaming-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_FILE: dpc/compose.spark.yaml:dpc/compose.kafka.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr5-test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/analytics/pom.xml
+
+      - name: Build Java analytics
+        run: mvn -B -ntp -f dpc/analytics/pom.xml -DskipTests package
+
+      - name: Start Spark and Kafka
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ \
+              | jq -e '.aliveworkers == 2'; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Create Kafka topic
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-topics.sh \
+            --bootstrap-server kafka:9092 \
+            --create \
+            --topic locker-events \
+            --partitions 1 \
+            --replication-factor 1
+
+      - name: Send test events
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-console-producer.sh \
+            --bootstrap-server kafka:9092 \
+            --topic locker-events \
+            < dpc/analytics/fixtures/locker-events.jsonl
+
+      - name: Prepare Spark files
+        run: |
+          docker compose exec -T -u 0 spark-master chmod 1777 /data
+
+          docker compose cp \
+            dpc/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar \
+            spark-master:/data/analytics.jar
+
+      - name: Run streaming calculation
+        run: |
+          docker compose exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.jars.ivy=/data/ivy \
+            --repositories https://repo.maven.apache.org/maven2 \
+            --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.2.0 \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.LockerStreaming \
+            /data/analytics.jar \
+            kafka:9092 /data/checkpoint /data/panel available
+
+      - name: Check finalized windows
+        run: |
+          docker compose exec -T spark-master \
+            sh -c 'for f in /data/panel/*.json; do cat "$f"; echo; done' \
+            > panel.jsonl
+
+          cat panel.jsonl
+
+          jq -s -e '
+            sort_by(.window_start, .locker_id) == [
+              {
+                locker_id: "locker-0001",
+                window_start: "2026-11-20T09:00:00Z",
+                window_end: "2026-11-20T10:00:00Z",
+                drop_count: 2,
+                pickup_count: 1
+              },
+              {
+                locker_id: "locker-0002",
+                window_start: "2026-11-20T09:00:00Z",
+                window_end: "2026-11-20T10:00:00Z",
+                drop_count: 1,
+                pickup_count: 0
+              },
+              {
+                locker_id: "locker-0001",
+                window_start: "2026-11-20T10:00:00Z",
+                window_end: "2026-11-20T11:00:00Z",
+                drop_count: 1,
+                pickup_count: 0
+              },
+              {
+                locker_id: "locker-0002",
+                window_start: "2026-11-20T10:00:00Z",
+                window_end: "2026-11-20T11:00:00Z",
+                drop_count: 0,
+                pickup_count: 1
+              }
+            ]
+          ' panel.jsonl
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr5-panel
+          path: panel.jsonl
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=150
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v

@@ -16,6 +16,24 @@ function showMessage(message) {
     result.textContent = message;
 }
 
+function parseRetryAfter(value) {
+    if (!value) {
+        return null;
+    }
+
+    if (/^\d+$/.test(value.trim())) {
+        return Number(value) * 1000;
+    }
+
+    const date = Date.parse(value);
+
+    if (Number.isNaN(date)) {
+        return null;
+    }
+
+    return Math.max(0, date - Date.now());
+}
+
 async function requestJson(path, options = {}) {
     const response = await fetch(`${API_BASE_URL}${path}`, {
         ...options,
@@ -28,9 +46,7 @@ async function requestJson(path, options = {}) {
     if (text.trim()) {
         try {
             data = JSON.parse(text);
-        } catch {
-            // HTTP-ошибку обработаем ниже, даже если тело не является JSON.
-        }
+        } catch { }
     }
 
     if (!response.ok) {
@@ -41,14 +57,115 @@ async function requestJson(path, options = {}) {
         );
 
         error.status = response.status;
+        error.problem = data;
+        error.retryAfterMs = parseRetryAfter(
+            response.headers.get("Retry-After")
+        );
+
         throw error;
     }
 
     if (response.status !== 204 && data === null) {
-        throw new Error("Сервер повернув неочікуваний формат відповіді.");
+        throw new Error(
+            "Сервер повернув неочікуваний формат відповіді."
+        );
     }
 
     return { status: response.status, data };
+}
+
+function canRetry(error) {
+    if (
+        error instanceof TypeError ||
+        error.name === "AbortError"
+    ) {
+        return true;
+    }
+
+    if ([408, 429, 500, 502, 503, 504].includes(error.status)) {
+        return true;
+    }
+
+    const processingMessages = [
+        "This idempotency key is currently being processed.",
+        "This idempotency key is already being processed.",
+        "A request with this Idempotency-Key is still processing."
+    ];
+
+    return (
+        error.status === 409 &&
+        processingMessages.includes(error.problem?.detail)
+    );
+}
+
+async function requestWithRetries(path, options = {}) {
+    const maxAttempts = 4;
+    const totalTimeoutMs = 20000;
+    const attemptTimeoutMs = 5000;
+    const deadline = performance.now() + totalTimeoutMs;
+
+    let lastError;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const remainingMs = deadline - performance.now();
+
+        if (remainingMs <= 0) {
+            break;
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(
+            () => controller.abort(),
+            Math.min(attemptTimeoutMs, remainingMs)
+        );
+
+        try {
+            return await requestJson(path, {
+                ...options,
+                signal: controller.signal
+            });
+        } catch (error) {
+            if (!canRetry(error)) {
+                throw error;
+            }
+
+            lastError = error;
+        } finally {
+            clearTimeout(timer);
+        }
+
+        if (attempt === maxAttempts) {
+            break;
+        }
+
+        const backoffMs = Math.min(
+            500 * 2 ** (attempt - 1),
+            4000
+        );
+
+        const jitterMs = Math.random() * backoffMs;
+
+        const delayMs = Math.max(
+            jitterMs,
+            lastError.retryAfterMs ?? 0
+        );
+
+        if (delayMs >= deadline - performance.now()) {
+            break;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+
+    const error = new Error(
+        "Результат бронювання невідомий: " +
+        "вичерпано кількість спроб або час очікування."
+    );
+
+    error.resultUnknown = true;
+    error.cause = lastError;
+
+    throw error;
 }
 
 async function loadLockers() {
@@ -180,7 +297,7 @@ form.addEventListener("submit", async (event) => {
     showMessage("Очікуємо відповідь сервера…");
 
     try {
-        const { status, data } = await requestJson("/v1/parcels", {
+        const { status, data } = await requestWithRetries("/v1/parcels", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -233,7 +350,7 @@ form.addEventListener("submit", async (event) => {
             showMessage(error.message);
         } else {
             showMessage(
-                "Не вдалося підтвердити результат бронювання.\n" +
+                "Результат бронювання невідомий.\n" +
                 "Воно могло бути створене. Перед новою заявкою " +
                 "потрібно перевірити результат.\n" +
                 "Повтор незміненої заявки на цій сторінці " +

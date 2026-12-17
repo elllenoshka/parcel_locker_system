@@ -1,0 +1,119 @@
+name: DPC LR4 Spark Compose check
+
+on:
+  push:
+    branches:
+      - feature/dpc-spark-olena
+    paths:
+      - 'dpc/compose.spark.yaml'
+      - 'dpc/analytics/**'
+      - '.github/workflows/dpc-spark-compose-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/compose.spark.yaml'
+      - 'dpc/analytics/**'
+      - '.github/workflows/dpc-spark-compose-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/analytics/pom.xml
+
+      - name: Build Java analytics
+        run: mvn -B -ntp -f dpc/analytics/pom.xml -DskipTests package
+
+      - name: Validate Spark Compose
+        run: docker compose -f dpc/compose.spark.yaml config --quiet
+
+      - name: Start Spark cluster
+        run: docker compose -f dpc/compose.spark.yaml up -d
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ -o /tmp/spark-master.json; then
+              if jq -e '.aliveworkers == 2' /tmp/spark-master.json; then
+                echo "Spark Master and two Workers are running"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Prepare input files
+        run: |
+          docker compose -f dpc/compose.spark.yaml exec -T -u 0 spark-master chmod 1777 /data
+
+          docker compose -f dpc/compose.spark.yaml cp dpc/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar spark-master:/data/analytics.jar
+
+          docker compose -f dpc/compose.spark.yaml cp dpc/analytics/fixtures/history.csv spark-master:/data/history.csv
+
+          docker compose -f dpc/compose.spark.yaml cp dpc/analytics/fixtures/lockers.csv spark-master:/data/lockers.csv
+
+      - name: Convert fixtures to Parquet
+        run: |
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkFixtureToParquet \
+            /data/analytics.jar \
+            /data/history.csv /data/lockers.csv \
+            /data/history /data/lockers
+
+      - name: Run Spark report
+        run: |
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.sql.shuffle.partitions=4 \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkBatchReport \
+            /data/analytics.jar \
+            /data/history /data/lockers /data/report
+
+      - name: Check report results
+        run: |
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            sh -c 'cat /data/report-json/part-*.json' > report.jsonl
+
+          cat report.jsonl
+
+          jq -s -e '
+            length == 7 and
+            (map(.parcel_count) | add) == 8 and
+            (map(.picked_count) | add) == 6
+          ' report.jsonl
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f dpc/compose.spark.yaml logs --tail=150
+
+      - name: Stop Spark cluster
+        if: always()
+        run: docker compose -f dpc/compose.spark.yaml down -v

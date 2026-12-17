@@ -1,0 +1,107 @@
+name: DPC LR6 Fencing check
+
+on:
+  push:
+    branches:
+      - feature/dpc-etcd-olena
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - '.github/workflows/dpc-fencing-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/**'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - '.github/workflows/dpc-fencing-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fencing-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COMPOSE_PROJECT_NAME: dpc-lr6-fencing
+      DPC_FENCING_TEST: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5433/dpc
+      SPRING_DATASOURCE_USERNAME: dpc
+      SPRING_DATASOURCE_PASSWORD: dpc_local
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/pom.xml
+
+      - name: Start PostgreSQL
+        run: |
+          docker compose up -d --wait --wait-timeout 120 postgres
+
+      - name: Run fencing integration test
+        run: |
+          mvn -B -ntp -f dpc/pom.xml \
+            -Dtest=FencingIntegrationTest \
+            -DfailIfNoTests=true test
+
+      - name: Verify test was executed
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          path = (
+              "dpc/target/surefire-reports/"
+              "TEST-com.parcellocker.dpc.service."
+              "FencingIntegrationTest.xml"
+          )
+
+          report = ET.parse(path).getroot()
+
+          assert int(report.attrib["tests"]) == 1
+          assert int(report.attrib["failures"]) == 0
+          assert int(report.attrib["errors"]) == 0
+          assert int(report.attrib["skipped"]) == 0
+
+          print("Fencing integration test passed")
+          PY
+
+      - name: Save coordinator history
+        run: |
+          docker compose exec -T postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 \
+            -c "SELECT owner, generation, registered_generation,
+                       event_type, drop_id, reason
+                FROM coordinator_history
+                ORDER BY id;" \
+            | tee fencing-history.txt
+
+          docker compose exec -T postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 \
+            -c "SELECT * FROM locker_cells
+                WHERE locker_id = 'locker-fencing';" \
+            | tee fencing-resource.txt
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr6-fencing-results
+          path: |
+            fencing-history.txt
+            fencing-resource.txt
+            dpc/target/surefire-reports/*FencingIntegrationTest*
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=150
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v

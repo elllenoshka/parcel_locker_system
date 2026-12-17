@@ -1,0 +1,7 @@
+{"event_id":"event-001","parcel_id":"parcel-001","locker_id":"locker-0001","size":"M","kind":"drop","event_time":"2026-11-20T09:05:00Z"}
+{"event_id":"event-002","parcel_id":"parcel-002","locker_id":"locker-0001","size":"S","kind":"drop","event_time":"2026-11-20T09:15:00Z"}
+{"event_id":"event-003","parcel_id":"parcel-001","locker_id":"locker-0001","size":"M","kind":"pickup","event_time":"2026-11-20T09:30:00Z"}
+{"event_id":"event-004","parcel_id":"parcel-003","locker_id":"locker-0002","size":"L","kind":"drop","event_time":"2026-11-20T09:40:00Z"}
+{"event_id":"event-005","parcel_id":"parcel-003","locker_id":"locker-0002","size":"L","kind":"pickup","event_time":"2026-11-20T10:05:00Z"}
+{"event_id":"event-006","parcel_id":"parcel-004","locker_id":"locker-0001","size":"M","kind":"drop","event_time":"2026-11-20T10:20:00Z"}
+{"event_id":"event-007","parcel_id":"parcel-005","locker_id":"locker-0001","size":"S","kind":"drop","event_time":"2026-11-20T11:15:00Z"}
