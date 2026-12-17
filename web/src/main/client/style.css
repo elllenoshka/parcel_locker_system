@@ -183,3 +183,26 @@ button:focus-visible {
 [hidden] {
     display: none !important;
 }
+
+#parcels-message {
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+#parcels-list {
+    display: grid;
+    gap: 12px;
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+#parcels-list li {
+    padding: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 3px;
+    font-size: 14px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

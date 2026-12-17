@@ -384,8 +384,178 @@ const currentUserLabel = document.querySelector("#current-user");
 let currentUser = null;
 let authBusy = true;
 
+const parcelsSection = document.querySelector("#parcels-section");
+const refreshParcelsButton = document.querySelector("#refresh-parcels");
+const parcelsMessage = document.querySelector("#parcels-message");
+const parcelsList = document.querySelector("#parcels-list");
+
+let parcelsLoading = false;
+let parcelsController = null;
+
+function clearParcels() {
+    parcelsController?.abort();
+    parcelsController = null;
+    parcelsLoading = false;
+
+    parcelsList.replaceChildren();
+    parcelsMessage.textContent = "";
+}
+
+function renderParcels(items) {
+    const statusLabels = {
+        held: "заброньовано",
+        dropped: "закладено",
+        picked: "отримано",
+        returned: "повернено",
+        expired: "бронювання завершилося",
+        cancelled: "скасовано"
+    };
+
+    const elements = items.map(parcel => {
+        const item = document.createElement("li");
+
+        item.textContent =
+            `Посилка: ${parcel.id}\n` +
+            `Поштомат: ${parcel.lockerId}\n` +
+            `Комірка: ${parcel.cellId}\n` +
+            `Розмір: ${parcel.size}\n` +
+            `Вага: ${parcel.weightG} г\n` +
+            `Статус: ${statusLabels[parcel.status] ?? parcel.status}`;
+
+        return item;
+    });
+
+    parcelsList.replaceChildren(...elements);
+}
+
+async function loadAllParcels() {
+    if (!currentUser || authBusy || submitting || parcelsLoading) {
+        return;
+    }
+
+    const controller = new AbortController();
+    parcelsController = controller;
+    parcelsLoading = true;
+
+    parcelsList.replaceChildren();
+    parcelsMessage.textContent = "Завантажуємо посилки…";
+    updateAuthUI();
+
+    const parcels = new Map();
+    const seenCursors = new Set();
+    let cursor = null;
+    let pageCount = 0;
+
+    try {
+        do {
+            const params = new URLSearchParams({ limit: "20" });
+
+            if (cursor !== null) {
+                params.set("cursor", cursor);
+            }
+
+            const timer = setTimeout(() => controller.abort(), 10000);
+            let data;
+
+            try {
+                ({ data } = await requestJson(
+                    `/v1/parcels?${params}`,
+                    { signal: controller.signal }
+                ));
+            } finally {
+                clearTimeout(timer);
+            }
+
+            if (parcelsController !== controller) {
+                return;
+            }
+
+            if (
+                !Array.isArray(data?.items) ||
+                !(
+                    data.nextCursor === null ||
+                    (
+                        typeof data.nextCursor === "string" &&
+                        data.nextCursor.length > 0
+                    )
+                ) ||
+                data.items.some(parcel =>
+                    !parcel ||
+                    typeof parcel.id !== "string" ||
+                    typeof parcel.lockerId !== "string" ||
+                    typeof parcel.cellId !== "string" ||
+                    typeof parcel.size !== "string" ||
+                    typeof parcel.status !== "string" ||
+                    !Number.isInteger(parcel.weightG)
+                )
+            ) {
+                throw new Error("Некоректна відповідь зі списком посилок.");
+            }
+
+            for (const parcel of data.items) {
+                parcels.set(parcel.id, parcel);
+            }
+
+            pageCount++;
+            cursor = data.nextCursor;
+
+            if (cursor !== null) {
+                if (seenCursors.has(cursor)) {
+                    throw new Error(
+                        "Сервер повернув повторний курсор сторінки."
+                    );
+                }
+
+                seenCursors.add(cursor);
+            }
+
+            parcelsMessage.textContent =
+                `Завантажено сторінок: ${pageCount}. ` +
+                `Посилок: ${parcels.size}.`;
+        } while (cursor !== null);
+
+        renderParcels([...parcels.values()]);
+
+        parcelsMessage.textContent = parcels.size === 0
+            ? "Доступних посилок поки немає."
+            : `Завантажено всі сторінки: ${pageCount}. ` +
+            `Усього посилок: ${parcels.size}.`;
+    } catch (error) {
+        if (parcelsController !== controller) {
+            return;
+        }
+
+        if (error.status === 401) {
+            currentUser = null;
+            currentAttempt = null;
+
+            loginMessage.textContent =
+                "Сесія завершилася. Увійдіть знову.";
+        } else {
+            parcelsMessage.textContent = error.name === "AbortError"
+                ? "Час очікування вичерпано. Оновіть список ще раз."
+                : `Не вдалося завантажити всі посилки. ${error.message}`;
+        }
+    } finally {
+        if (parcelsController === controller) {
+            parcelsController = null;
+            parcelsLoading = false;
+            updateAuthUI();
+        }
+    }
+}
+
 function updateAuthUI() {
     const loggedIn = currentUser !== null;
+
+    parcelsSection.hidden = !loggedIn;
+
+    if (!loggedIn) {
+        clearParcels();
+    }
+
+    refreshParcelsButton.disabled =
+        authBusy || submitting || parcelsLoading;
 
     loginSection.hidden = loggedIn;
     accountSection.hidden = !loggedIn;
@@ -552,6 +722,8 @@ logoutButton.addEventListener("click", async () => {
         updateAuthUI();
     }
 });
+
+refreshParcelsButton.addEventListener("click", loadAllParcels);
 
 loadLockers();
 checkSession();
