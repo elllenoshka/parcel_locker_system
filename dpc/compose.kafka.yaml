@@ -1,5 +1,5 @@
 services:
-  kafka-init:
+  kafka-perms:
     image: apache/kafka:4.0.2
     user: "0:0"
     entrypoint: ["/bin/sh", "-c"]
@@ -28,7 +28,7 @@ services:
     volumes:
       - kafka-data:/tmp/kraft-combined-logs
     depends_on:
-      kafka-init:
+      kafka-perms:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
