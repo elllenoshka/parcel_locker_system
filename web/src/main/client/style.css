@@ -206,3 +206,14 @@ button:focus-visible {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+#pickup-operation-message {
+    font-size: 14px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#parcels-list button {
+    margin-top: 12px;
+}

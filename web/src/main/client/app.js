@@ -71,7 +71,14 @@ async function requestJson(path, options = {}) {
         );
     }
 
-    return { status: response.status, data };
+    return {
+        status: response.status,
+        data,
+        location: response.headers.get("Location"),
+        retryAfterMs: parseRetryAfter(
+            response.headers.get("Retry-After")
+        )
+    };
 }
 
 function canRetry(error) {
@@ -392,6 +399,227 @@ const parcelsList = document.querySelector("#parcels-list");
 let parcelsLoading = false;
 let parcelsController = null;
 
+const pickupSection = document.querySelector("#pickup-operation-section");
+const pickupMessage = document.querySelector("#pickup-operation-message");
+const stopPickupButton = document.querySelector("#stop-pickup-waiting");
+
+const pickupKeys = new Map();
+let pickupController = null;
+
+function clearPickupOperation() {
+    pickupController?.abort();
+    pickupController = null;
+    pickupKeys.clear();
+
+    pickupSection.hidden = true;
+    pickupMessage.textContent = "";
+    stopPickupButton.hidden = true;
+}
+
+function waitForPickupPoll(delayMs, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+        }
+
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+        };
+
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+        }, delayMs);
+
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
+async function startPickupOperation(parcelId) {
+    if (!currentUser || authBusy || submitting || pickupController) {
+        return;
+    }
+
+    if (!pickupKeys.has(parcelId)) {
+        pickupKeys.set(parcelId, crypto.randomUUID());
+    }
+
+    const controller = new AbortController();
+    pickupController = controller;
+
+    const budgetMs = 60000;
+    const deadline = performance.now() + budgetMs;
+    let timedOut = false;
+    let operationId = null;
+
+    const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, budgetMs);
+
+    pickupSection.hidden = false;
+    stopPickupButton.hidden = false;
+    pickupMessage.textContent = "Запускаємо видачу коду…";
+    updateAuthUI();
+
+    try {
+        let response = await requestJson(
+            `/v1/parcels/${encodeURIComponent(parcelId)}/pickup-codes`,
+            {
+                method: "POST",
+                headers: {
+                    Accept: "application/json, application/problem+json",
+                    "Idempotency-Key": pickupKeys.get(parcelId)
+                },
+                signal: controller.signal
+            }
+        );
+
+        if (
+            response.status !== 202 ||
+            typeof response.data?.id !== "string" ||
+            !response.location
+        ) {
+            throw new Error("Некоректна відповідь запуску операції.");
+        }
+
+        operationId = response.data.id;
+
+        const operationPath =
+            `/v1/operations/${encodeURIComponent(operationId)}`;
+
+        const expectedUrl = new URL(operationPath, API_BASE_URL);
+        const returnedUrl = new URL(response.location, API_BASE_URL);
+
+        if (returnedUrl.href !== expectedUrl.href) {
+            throw new Error("Сервер повернув неочікуваний Location.");
+        }
+
+        while (true) {
+            if (pickupController !== controller) {
+                return;
+            }
+
+            const operation = response.data;
+
+            if (
+                operation?.id !== operationId ||
+                !["pending", "running", "succeeded", "failed"]
+                    .includes(operation.status)
+            ) {
+                throw new Error("Некоректна відповідь про стан операції.");
+            }
+
+            const heading = `Операція: ${operationId}\n`;
+
+            if (operation.status === "succeeded") {
+                const result = operation.result;
+
+                const resultText = result == null
+                    ? "Сервер не повернув результат операції."
+                    : typeof result === "string"
+                        ? result
+                        : JSON.stringify(result, null, 2);
+
+                pickupMessage.textContent =
+                    heading + "Операцію завершено.\n" + resultText;
+                return;
+            }
+
+            if (operation.status === "failed") {
+                const reason =
+                    operation.errorMessage ||
+                    operation.error?.detail ||
+                    operation.error?.message ||
+                    operation.result;
+
+                const reasonText = reason == null
+                    ? "Сервер не повідомив причину невдачі."
+                    : typeof reason === "string"
+                        ? reason
+                        : JSON.stringify(reason, null, 2);
+
+                pickupMessage.textContent =
+                    heading + "Операція завершилася невдало.\n" +
+                    reasonText;
+                return;
+            }
+
+            pickupMessage.textContent = heading + (
+                operation.status === "pending"
+                    ? "Операція очікує оброблення…"
+                    : "Операція виконується…"
+            );
+
+            const delayMs = Math.max(
+                250,
+                response.retryAfterMs ?? 2000
+            );
+
+            if (delayMs >= deadline - performance.now()) {
+                pickupMessage.textContent =
+                    heading +
+                    "Наступне опитування виходить за межі часу очікування. " +
+                    "Результат ще не отримано. Повторно натисніть " +
+                    "«Отримати код», щоб продовжити перевірку.";
+                return;
+            }
+
+            await waitForPickupPoll(delayMs, controller.signal);
+
+            response = await requestJson(operationPath, {
+                headers: {
+                    Accept: "application/json, application/problem+json"
+                },
+                signal: controller.signal
+            });
+        }
+    } catch (error) {
+        if (pickupController !== controller) {
+            return;
+        }
+
+        if (error.status === 401) {
+            currentUser = null;
+            currentAttempt = null;
+
+            loginMessage.textContent =
+                "Сесія завершилася. Увійдіть знову.";
+        } else {
+            const heading = operationId
+                ? `Операція: ${operationId}\n`
+                : "";
+
+            if (error.name === "AbortError") {
+                pickupMessage.textContent = heading + (
+                        timedOut
+                            ? "Час очікування вичерпано. "
+                            : "Очікування зупинено. "
+                    ) +
+                    "Це не скасовує операцію на сервері. " +
+                    "Повторно натисніть «Отримати код», " +
+                    "щоб перевірити результат.";
+            } else {
+                pickupMessage.textContent =
+                    heading +
+                    `Не вдалося отримати результат. ${error.message}\n` +
+                    "Повторне натискання «Отримати код» " +
+                    "використає той самий ключ на цій сторінці.";
+            }
+        }
+    } finally {
+        clearTimeout(timer);
+
+        if (pickupController === controller) {
+            pickupController = null;
+            stopPickupButton.hidden = true;
+            updateAuthUI();
+        }
+    }
+}
+
 function clearParcels() {
     parcelsController?.abort();
     parcelsController = null;
@@ -421,6 +649,25 @@ function renderParcels(items) {
             `Розмір: ${parcel.size}\n` +
             `Вага: ${parcel.weightG} г\n` +
             `Статус: ${statusLabels[parcel.status] ?? parcel.status}`;
+
+        if (
+            parcel.status === "dropped" &&
+            typeof currentUser?.phone === "string" &&
+            currentUser.phone.length > 0 &&
+            parcel.recipientPhone === currentUser.phone
+        ) {
+            const pickupButton = document.createElement("button");
+
+            pickupButton.type = "button";
+            pickupButton.dataset.pickupCode = "";
+            pickupButton.textContent = "Отримати код";
+
+            pickupButton.addEventListener("click", () => {
+                startPickupOperation(parcel.id);
+            });
+
+            item.append(pickupButton);
+        }
 
         return item;
     });
@@ -552,10 +799,19 @@ function updateAuthUI() {
 
     if (!loggedIn) {
         clearParcels();
+        clearPickupOperation();
     }
 
     refreshParcelsButton.disabled =
-        authBusy || submitting || parcelsLoading;
+        authBusy || submitting || parcelsLoading ||
+        pickupController !== null;
+
+    parcelsList.querySelectorAll("[data-pickup-code]")
+        .forEach(pickupButton => {
+            pickupButton.disabled =
+                authBusy || submitting || parcelsLoading ||
+                pickupController !== null;
+        });
 
     loginSection.hidden = loggedIn;
     accountSection.hidden = !loggedIn;
@@ -724,6 +980,10 @@ logoutButton.addEventListener("click", async () => {
 });
 
 refreshParcelsButton.addEventListener("click", loadAllParcels);
+
+stopPickupButton.addEventListener("click", () => {
+    pickupController?.abort();
+});
 
 loadLockers();
 checkSession();
