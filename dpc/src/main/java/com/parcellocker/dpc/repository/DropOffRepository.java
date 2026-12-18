@@ -3,14 +3,14 @@ package com.parcellocker.dpc.repository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.sql.Types;
 
 import com.parcellocker.dpc.api.DropOffRequest;
 import com.parcellocker.dpc.model.DropOff;
+
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
-
-import java.sql.Types;
 
 @Repository
 public class DropOffRepository {
@@ -31,7 +31,6 @@ public class DropOffRepository {
         this.jdbc = jdbc;
     }
 
-    /** Створює запис зі станом queued. Повертає false, якщо такий drop_id уже є. */
     public boolean insertQueued(DropOffRequest request) {
         int rows = jdbc.sql("""
                 INSERT INTO drop_offs (drop_id, parcel_id, locker_id, size, state)
@@ -43,6 +42,7 @@ public class DropOffRepository {
                 .param("lockerId", request.lockerId())
                 .param("size", request.size())
                 .update();
+
         return rows == 1;
     }
 
@@ -56,14 +56,32 @@ public class DropOffRepository {
     private static OffsetDateTime utc(OffsetDateTime time) {
         return time.withOffsetSameInstant(ZoneOffset.UTC);
     }
-    /** Змінює стан запиту (queued -> processing -> done | rejected | failed). */
+
     public void updateState(String dropId, String state, String reason) {
+
         jdbc.sql("""
                 UPDATE drop_offs
-                SET state = :state, reason = :reason, updated_at = now()
+                SET state = :state,
+                    reason = :reason,
+                    updated_at = now()
                 WHERE drop_id = :dropId
                 """)
                 .param("state", state)
+                .param("reason", reason, Types.VARCHAR)
+                .param("dropId", dropId)
+                .update();
+    }
+
+    public void markFailedIfPending(String dropId, String reason) {
+
+        jdbc.sql("""
+                UPDATE drop_offs
+                SET state = 'failed',
+                    reason = :reason,
+                    updated_at = now()
+                WHERE drop_id = :dropId
+                  AND state IN ('queued', 'processing')
+                """)
                 .param("reason", reason, Types.VARCHAR)
                 .param("dropId", dropId)
                 .update();

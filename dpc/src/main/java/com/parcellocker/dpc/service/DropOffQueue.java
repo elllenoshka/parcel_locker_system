@@ -7,8 +7,10 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.parcellocker.dpc.api.DropOffRequest;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,15 +31,17 @@ public class DropOffQueue {
 
     private final List<Thread> threads = new ArrayList<>();
 
-    // Кількість обробників, які зараз виконують завдання.
-    private final AtomicInteger activeWorkers = new AtomicInteger(0);
+    private final AtomicInteger activeWorkers =
+            new AtomicInteger(0);
 
-    // Максимальна кількість одночасно активних обробників.
-    private final AtomicInteger maxActiveWorkers = new AtomicInteger(0);
+    private final AtomicInteger maxActiveWorkers =
+            new AtomicInteger(0);
 
     public DropOffQueue(
             @Value("${app.queue-capacity}") int capacity,
             @Value("${app.workers}") int workers,
+            @Value("${app.execution-mode:local}") String executionMode,
+            @Value("${app.ray.in-flight-limit:2}") int inFlightLimit,
             DropOffProcessor processor) {
 
         if (capacity < 1) {
@@ -50,10 +54,30 @@ public class DropOffQueue {
                     "WORKERS must be greater than 0");
         }
 
+        if (inFlightLimit < 1) {
+            throw new IllegalArgumentException(
+                    "IN_FLIGHT_LIMIT must be greater than 0");
+        }
+
         this.capacity = capacity;
         this.queue = new ArrayBlockingQueue<>(capacity);
-        this.workers = workers;
+
+        boolean rayMode =
+                "ray".equalsIgnoreCase(executionMode.trim());
+
+        this.workers = rayMode
+                ? Math.min(workers, inFlightLimit)
+                : workers;
+
         this.processor = processor;
+
+        if (rayMode) {
+            log.info(
+                    "DPC_RAY_IN_FLIGHT_LIMIT limit={} effective_workers={}",
+                    inFlightLimit,
+                    this.workers
+            );
+        }
     }
 
     @PostConstruct
@@ -83,10 +107,6 @@ public class DropOffQueue {
         threads.forEach(Thread::interrupt);
     }
 
-    /**
-     * Неблокуюче додавання запиту.
-     * Якщо черга заповнена, повертає false.
-     */
     public boolean offer(DropOffRequest request) {
         return queue.offer(request);
     }
@@ -97,13 +117,15 @@ public class DropOffQueue {
 
     private void workerLoop(int workerId) {
 
-        log.info("DPC_WORKER_READY worker={}", workerId);
+        log.info(
+                "DPC_WORKER_READY worker={}",
+                workerId
+        );
 
         while (!Thread.currentThread().isInterrupted()) {
 
             try {
 
-                // Якщо черга порожня, потік блокується та очікує.
                 DropOffRequest request = queue.take();
 
                 int active = activeWorkers.incrementAndGet();
@@ -122,10 +144,13 @@ public class DropOffQueue {
                 );
 
                 try {
+
                     processor.process(request);
+
                 } finally {
 
-                    int activeAfter = activeWorkers.decrementAndGet();
+                    int activeAfter =
+                            activeWorkers.decrementAndGet();
 
                     log.info(
                             "DPC_WORKER_END worker={} drop_id={} active_workers={}",
@@ -138,6 +163,7 @@ public class DropOffQueue {
             } catch (InterruptedException e) {
 
                 Thread.currentThread().interrupt();
+
                 break;
 
             } catch (RuntimeException e) {
@@ -150,6 +176,9 @@ public class DropOffQueue {
             }
         }
 
-        log.info("DPC_WORKER_STOPPED worker={}", workerId);
+        log.info(
+                "DPC_WORKER_STOPPED worker={}",
+                workerId
+        );
     }
 }
