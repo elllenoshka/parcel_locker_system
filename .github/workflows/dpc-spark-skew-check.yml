@@ -1,0 +1,240 @@
+name: DPC LR4 Spark Skew check
+
+on:
+  push:
+    branches:
+      - feature/dpc-spark-olena
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-skew-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-skew-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skew-experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/analytics/pom.xml
+
+      - name: Build Java analytics
+        run: mvn -B -ntp -f dpc/analytics/pom.xml -DskipTests package
+
+      - name: Start Spark cluster
+        run: docker compose -f dpc/compose.spark.yaml up -d
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ -o /tmp/spark-master.json; then
+              if jq -e '.aliveworkers == 2' /tmp/spark-master.json; then
+                echo "Spark Master and two Workers are running"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Prepare experiment
+        run: |
+          mkdir -p evidence/events
+
+          docker compose -f dpc/compose.spark.yaml exec -T -u 0 spark-master chmod 1777 /data
+
+          docker compose -f dpc/compose.spark.yaml cp dpc/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar spark-master:/data/analytics.jar
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            mkdir -p /data/lr4-events/baseline /data/lr4-events/aqe-skew
+
+      - name: Generate reproducible dataset
+        run: |
+          set -o pipefail
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.sql.shuffle.partitions=4 \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkHistoryGenerator \
+            /data/analytics.jar \
+            100000 42 /data/lr4-large | tee evidence/dataset.log
+
+          grep -Fx 'Dataset verification: PASSED' evidence/dataset.log
+
+      - name: Run baseline and AQE skew experiments
+        run: |
+          set -o pipefail
+
+          for mode in baseline aqe-skew; do
+
+            docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+              /opt/spark/bin/spark-submit \
+              --master spark://spark-master:7077 \
+              --deploy-mode client \
+              --conf spark.driver.host=spark-master \
+              --conf spark.eventLog.enabled=true \
+              --conf spark.eventLog.compress=false \
+              --conf spark.eventLog.rolling.enabled=false \
+              --conf "spark.eventLog.dir=file:///data/lr4-events/$mode" \
+              --executor-memory 512m \
+              --executor-cores 1 \
+              --total-executor-cores 2 \
+              --class com.parcellocker.analytics.SparkSkewExperiment \
+              /data/analytics.jar \
+              /data/lr4-large/history \
+              /data/lr4-large/lockers \
+              "$mode" "/data/lr4-experiment/$mode" \
+              | tee "evidence/$mode.log"
+
+            grep -Fx 'Reference comparison: PASSED' "evidence/$mode.log"
+
+          done
+
+      - name: Collect Spark event logs
+        run: |
+          docker compose -f dpc/compose.spark.yaml cp \
+            spark-master:/data/lr4-events/. evidence/events
+
+      - name: Analyze Spark task metrics
+        run: |
+          python3 - <<'PY'
+          import json
+          import statistics
+          from pathlib import Path
+          from collections import defaultdict
+
+          output = [
+              "| Mode | Stage | Tasks | Min ms | Median ms | Max ms | Median shuffle bytes | Max shuffle bytes |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"
+          ]
+
+          for mode in ("baseline", "aqe-skew"):
+              events = []
+
+              for path in Path("evidence/events", mode).rglob("*"):
+                  if not path.is_file():
+                      continue
+                  if path.name.startswith((".", "appstatus")):
+                      continue
+
+                  with path.open(encoding="utf-8") as stream:
+                      for line in stream:
+                          if line.strip():
+                              events.append(json.loads(line))
+
+              report_stages = set()
+
+              for event in events:
+                  if event.get("Event") == "SparkListenerJobStart":
+                      properties = event.get("Properties") or {}
+                      if properties.get("spark.jobGroup.id") == "lr4-report":
+                          report_stages.update(event.get("Stage IDs", []))
+
+              stages = defaultdict(list)
+
+              for event in events:
+                  if event.get("Event") != "SparkListenerTaskEnd":
+                      continue
+
+                  stage = event.get("Stage ID")
+
+                  if stage not in report_stages:
+                      continue
+
+                  reason = event.get("Task End Reason") or {}
+                  if reason.get("Reason") != "Success":
+                      continue
+
+                  info = event.get("Task Info") or {}
+                  metrics = event.get("Task Metrics") or {}
+                  shuffle = metrics.get("Shuffle Read Metrics") or {}
+
+                  duration = info.get("Finish Time", 0) - info.get("Launch Time", 0)
+
+                  shuffle_bytes = (
+                      shuffle.get("Local Bytes Read", 0)
+                      + shuffle.get("Remote Bytes Read", 0)
+                  )
+
+                  stages[stage].append((duration, shuffle_bytes))
+
+              if not stages:
+                  raise RuntimeError(f"No report task metrics for {mode}")
+
+              for stage, tasks in sorted(stages.items()):
+                  durations = [task[0] for task in tasks]
+                  shuffle_bytes = [task[1] for task in tasks]
+
+                  output.append(
+                      f"| {mode} | {stage} | {len(tasks)} | "
+                      f"{min(durations)} | "
+                      f"{statistics.median(durations):.1f} | "
+                      f"{max(durations)} | "
+                      f"{statistics.median(shuffle_bytes):.1f} | "
+                      f"{max(shuffle_bytes)} |"
+                  )
+
+          result = "\n".join(output) + "\n"
+
+          Path("evidence/task-metrics.md").write_text(
+              result, encoding="utf-8"
+          )
+
+          print(result)
+          PY
+
+      - name: Publish experiment summary
+        run: |
+          {
+            echo "## LR4 O4.4 — Spark execution plan and data skew"
+
+            for mode in baseline aqe-skew; do
+              echo "### $mode"
+              echo '```text'
+              grep -E 'Mode:|Execution time|Groups:|Parcel count:|Picked count:|Reference comparison:' "evidence/$mode.log"
+              echo '```'
+            done
+
+            echo "### Task metrics"
+            cat evidence/task-metrics.md
+
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr4-skew-results
+          path: evidence/
+          retention-days: 30
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f dpc/compose.spark.yaml logs --tail=150
+
+      - name: Stop Spark cluster
+        if: always()
+        run: docker compose -f dpc/compose.spark.yaml down -v
