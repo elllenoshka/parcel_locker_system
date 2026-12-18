@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 
@@ -12,6 +13,7 @@ import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
 import org.apache.spark.sql.SparkSession;
 import org.apache.spark.sql.streaming.StreamingQuery;
+import org.apache.spark.sql.streaming.StreamingQueryProgress;
 import org.apache.spark.sql.streaming.Trigger;
 import org.apache.spark.sql.types.StructType;
 
@@ -20,14 +22,22 @@ import static org.apache.spark.sql.functions.*;
 public final class LockerStreaming {
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 4) {
+        if (args.length < 4 || args.length > 6) {
             throw new IllegalArgumentException(
-                    "Usage: LockerStreaming kafka checkpoint output mode");
+                    "Usage: LockerStreaming kafka checkpoint output mode [watermark] [topic]");
         }
 
         String bootstrapServers = args[0];
         String checkpoint = args[1];
         String output = args[2];
+
+        String watermarkDelay = args.length >= 5
+                ? args[4]
+                : "10 minutes";
+
+        String topic = args.length >= 6
+                ? args[5]
+                : "locker-events";
 
         SparkSession spark = SparkSession.builder()
                 .appName("Locker Streaming")
@@ -35,6 +45,9 @@ public final class LockerStreaming {
 
         spark.conf().set("spark.sql.session.timeZone", "UTC");
         spark.conf().set("spark.sql.shuffle.partitions", "4");
+
+        System.out.println("DPC_STREAMING_TOPIC " + topic);
+        System.out.println("DPC_STREAMING_WATERMARK " + watermarkDelay);
 
         StructType schema = new StructType()
                 .add("event_id", "string")
@@ -48,7 +61,7 @@ public final class LockerStreaming {
             Dataset<Row> events = spark.readStream()
                     .format("kafka")
                     .option("kafka.bootstrap.servers", bootstrapServers)
-                    .option("subscribe", "locker-events")
+                    .option("subscribe", topic)
                     .option("startingOffsets", "earliest")
                     .option("maxOffsetsPerTrigger", "6")
                     .load()
@@ -59,11 +72,18 @@ public final class LockerStreaming {
                     .withColumn("event_time",
                             to_timestamp(col("event_time")))
                     .filter(col("event_time").isNotNull()
+                            .and(col("event_id").isNotNull())
+                            .and(length(trim(col("event_id"))).gt(0))
                             .and(col("locker_id").isNotNull())
                             .and(col("kind").isin("drop", "pickup")));
 
-            Dataset<Row> result = events
-                    .withWatermark("event_time", "10 minutes")
+            // О5.1 — усунення дублікатів подій у межах watermark.
+            Dataset<Row> uniqueEvents = events
+                    .withWatermark("event_time", watermarkDelay)
+                    .dropDuplicatesWithinWatermark("event_id");
+
+            // О5.2 — агрегування за часом події.
+            Dataset<Row> result = uniqueEvents
                     .groupBy(
                             window(col("event_time"), "1 hour"),
                             col("locker_id"))
@@ -98,6 +118,15 @@ public final class LockerStreaming {
                     .start();
 
             query.awaitTermination();
+
+            // О5.1 та О5.3 — метрики дублікатів, запізнення
+            // і тривалості оброблення мікропакетів.
+            for (StreamingQueryProgress progress
+                    : query.recentProgress()) {
+
+                System.out.println(
+                        "DPC_STREAMING_PROGRESS " + progress.json());
+            }
 
         } finally {
             spark.stop();
@@ -150,7 +179,12 @@ public final class LockerStreaming {
         if (!records.isEmpty()) {
             System.out.println("Panel batch " + batchId + " written");
 
-            // Імітація аварії для перевірки О5.4.
+            System.out.println(
+                    "DPC_PANEL_FINALIZED batch=" + batchId
+                            + " rows=" + records.size()
+                            + " time=" + Instant.now());
+
+            // О5.4 — імітація аварії після запису результату.
             String crashMarker =
                     System.getenv("DPC_TEST_CRASH_AFTER_WRITE");
 
