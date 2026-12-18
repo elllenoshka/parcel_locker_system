@@ -1,0 +1,376 @@
+name: DPC LR5 Streaming watermark check
+
+on:
+  push:
+    branches:
+      - feature/dpc-streaming-olena
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-streaming-watermark.yml'
+  pull_request:
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.kafka.yaml'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-streaming-watermark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watermark-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      COMPOSE_FILE: dpc/compose.spark.yaml:dpc/compose.kafka.yaml
+      COMPOSE_PROJECT_NAME: dpc-lr5-watermark
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/analytics/pom.xml
+
+      - name: Build Java analytics
+        run: mvn -B -ntp -f dpc/analytics/pom.xml -DskipTests package
+
+      - name: Start Spark and Kafka
+        run: docker compose up -d --wait --wait-timeout 180
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ \
+              | jq -e '.aliveworkers == 2'; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Verify input and expected results
+        run: |
+          jq -s -e '
+            length == 24 and
+            (map(.event_id) | unique | length) == 24 and
+            (map(.locker_id) | unique | length) == 24
+          ' dpc/analytics/fixtures/locker-events-late.jsonl
+
+          echo "Expected results:"
+          echo "5-minute watermark: 3 dropped, 20 finalized"
+          echo "20-minute watermark: 1 dropped, 22 finalized"
+          echo "One event remains in an open window"
+
+          mkdir -p watermark-results
+
+      - name: Create Kafka topic
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-topics.sh \
+            --bootstrap-server kafka:9092 \
+            --create \
+            --topic locker-events \
+            --partitions 1 \
+            --replication-factor 1
+
+      - name: Send controlled sequence of events
+        run: |
+          docker compose exec -T kafka \
+            /opt/kafka/bin/kafka-console-producer.sh \
+            --bootstrap-server kafka:9092 \
+            --topic locker-events \
+            < dpc/analytics/fixtures/locker-events-late.jsonl
+
+      - name: Prepare Spark files
+        run: |
+          docker compose exec -T -u 0 spark-master chmod 1777 /data
+
+          docker compose cp \
+            dpc/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar \
+            spark-master:/data/analytics.jar
+
+      - name: Run watermark experiments
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          submit() {
+            local mode="$1"
+            local delay="$2"
+
+            docker compose exec -T spark-master \
+              /opt/spark/bin/spark-submit \
+              --master spark://spark-master:7077 \
+              --deploy-mode client \
+              --conf spark.driver.host=spark-master \
+              --conf spark.jars.ivy=/data/ivy \
+              --repositories https://repo.maven.apache.org/maven2 \
+              --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.2.0 \
+              --executor-memory 512m \
+              --executor-cores 1 \
+              --total-executor-cores 2 \
+              --class com.parcellocker.analytics.LockerStreaming \
+              /data/analytics.jar \
+              kafka:9092 \
+              "/data/checkpoint-$mode" \
+              "/data/panel-$mode" \
+              available "$delay" locker-events \
+              2>&1 | tee "watermark-results/$mode.log"
+          }
+
+          submit short "5 minutes"
+          submit long "20 minutes"
+
+      - name: Collect results and Spark metrics
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for mode in short long; do
+
+            docker compose exec -T spark-master \
+              sh -c 'for f in "$1"/*.json; do cat "$f"; echo; done' \
+              sh "/data/panel-$mode" \
+              | jq -sS 'sort_by(.window_start, .locker_id)' \
+              > "watermark-results/$mode.json"
+
+            sed -n 's/^DPC_STREAMING_PROGRESS //p' \
+              "watermark-results/$mode.log" \
+              | jq -s . \
+              > "watermark-results/$mode-metrics.json"
+
+          done
+
+      - name: Compare watermark experiments
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from datetime import datetime
+
+          directory = Path("watermark-results")
+
+          fixture = Path(
+              "dpc/analytics/fixtures/locker-events-late.jsonl"
+          )
+
+          events = [
+              json.loads(line)
+              for line in fixture.read_text().splitlines()
+              if line.strip()
+          ]
+
+          event_ids = {event["event_id"] for event in events}
+          pending_id = "late-024"
+
+          locker_to_event = {
+              event["locker_id"]: event["event_id"]
+              for event in events
+          }
+
+          def analyze(mode, delay):
+              panel = json.loads(
+                  (directory / f"{mode}.json").read_text()
+              )
+
+              metrics = json.loads(
+                  (directory / f"{mode}-metrics.json").read_text()
+              )
+
+              log = (
+                  directory / f"{mode}.log"
+              ).read_text()
+
+              batches = [
+                  row["numInputRows"]
+                  for row in metrics
+                  if row["numInputRows"] > 0
+              ]
+
+              input_rows = sum(batches)
+
+              operators = [
+                  operator
+                  for batch in metrics
+                  for operator in batch.get("stateOperators", [])
+              ]
+
+              late_rows = sum(
+                  operator["numRowsDroppedByWatermark"]
+                  for operator in operators
+              )
+
+              duplicate_rows = sum(
+                  operator.get("customMetrics", {}).get(
+                      "numDroppedDuplicateRows", 0
+                  )
+                  for operator in operators
+              )
+
+              included = {
+                  locker_to_event[row["locker_id"]]
+                  for row in panel
+              }
+
+              pending = {pending_id} - included
+              dropped = event_ids - included - pending
+
+              assert all(
+                  row["drop_count"] == 1
+                  and row["pickup_count"] == 0
+                  for row in panel
+              )
+
+              finalized = re.findall(
+                  r"DPC_PANEL_FINALIZED batch=(\d+) "
+                  r"rows=(\d+) time=(\S+)",
+                  log
+              )
+
+              assert finalized, "No finalized windows"
+
+              first_batch = int(finalized[0][0])
+
+              started_at = datetime.fromisoformat(
+                  metrics[0]["timestamp"].replace("Z", "+00:00")
+              )
+
+              finalized_at = datetime.fromisoformat(
+                  finalized[0][2].replace("Z", "+00:00")
+              )
+
+              latency_ms = round(
+                  (finalized_at - started_at).total_seconds() * 1000,
+                  2
+              )
+
+              summary = {
+                  "watermark_minutes": delay,
+                  "input_rows": input_rows,
+                  "input_batches": batches,
+                  "late_rows": late_rows,
+                  "duplicate_rows": duplicate_rows,
+                  "finalized_rows": len(panel),
+                  "included_event_ids": sorted(included),
+                  "dropped_event_ids": sorted(dropped),
+                  "pending_event_ids": sorted(pending),
+                  "dropped_percent": round(
+                      late_rows * 100 / input_rows, 2
+                  ),
+                  "first_finalized_batch": first_batch,
+                  "first_result_latency_ms": latency_ms
+              }
+
+              print(json.dumps(summary, indent=2))
+
+              (directory / f"{mode}-summary.json").write_text(
+                  json.dumps(summary, indent=2) + "\n"
+              )
+
+              return summary
+
+          short = analyze("short", 5)
+          long = analyze("long", 20)
+
+          with open(
+              os.environ["GITHUB_STEP_SUMMARY"],
+              "a",
+              encoding="utf-8"
+          ) as summary:
+              summary.write("# LR5 O5.3 - Watermark experiment\n\n")
+              summary.write("| Indicator | 5 minutes | 20 minutes |\n")
+              summary.write("|---|---:|---:|\n")
+
+              indicators = [
+                  ("Input events", "input_rows"),
+                  ("Dropped events", "late_rows"),
+                  ("Dropped percent", "dropped_percent"),
+                  ("Finalized events", "finalized_rows"),
+                  ("First finalized batch", "first_finalized_batch"),
+                  ("First result latency, ms", "first_result_latency_ms")
+              ]
+
+              for label, key in indicators:
+                  summary.write(
+                      f"| {label} | {short[key]} | {long[key]} |\n"
+                  )
+
+              for result in [short, long]:
+                  summary.write(
+                      f"\n## Watermark: "
+                      f"{result['watermark_minutes']} minutes\n\n"
+                  )
+
+                  summary.write(
+                      "- Included: "
+                      + ", ".join(result["included_event_ids"])
+                      + "\n"
+                  )
+
+                  summary.write(
+                      "- Dropped: "
+                      + ", ".join(result["dropped_event_ids"])
+                      + "\n"
+                  )
+
+                  summary.write(
+                      "- Pending: "
+                      + ", ".join(result["pending_event_ids"])
+                      + "\n"
+                  )
+
+          for result in [short, long]:
+              assert result["input_rows"] == 24
+              assert result["input_batches"] == [6, 6, 6, 6]
+              assert result["duplicate_rows"] == 0
+              assert result["pending_event_ids"] == ["late-024"]
+
+              assert result["late_rows"] == len(
+                  result["dropped_event_ids"]
+              )
+
+          assert short["late_rows"] == 3
+          assert short["finalized_rows"] == 20
+          assert short["dropped_event_ids"] == [
+              "late-013", "late-014", "late-015"
+          ]
+
+          assert long["late_rows"] == 1
+          assert long["finalized_rows"] == 22
+          assert long["dropped_event_ids"] == ["late-013"]
+
+          assert (
+              short["first_finalized_batch"]
+              < long["first_finalized_batch"]
+          )
+
+          print("Watermark experiment passed")
+          PY
+
+      - name: Upload experiment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr5-watermark-results
+          path: watermark-results/
+          if-no-files-found: warn
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
