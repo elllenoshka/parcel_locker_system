@@ -27,7 +27,7 @@ dpc:
   # Налаштування перевірки ЛР2. bench_n має відповідати n фактично обраного benchmark.
   compute:
     tolerance: 1.0e-6
-    bench_n: 300000000
+    bench_n: 500000000
     modes:
       param: accumulation_mode
       values:

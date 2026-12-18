@@ -47,7 +47,7 @@ public class ParallelIntegrationService {
     }
 
     /**
-     * Основний метод із вибором режиму накопичення.
+     * Метод із вибором режиму накопичення (порядок сумування прямий).
      */
     public IntegrationResult integrate(
             double a,
@@ -56,6 +56,32 @@ public class ParallelIntegrationService {
             int workers,
             IntegrationMethod method,
             AccumulationMode accumulationMode
+    ) {
+        return integrate(
+                a,
+                b,
+                n,
+                workers,
+                method,
+                accumulationMode,
+                false
+        );
+    }
+
+    /**
+     * Основний метод: режим накопичення та порядок сумування.
+     * reverse = true — кожен виконавець іде від кінця свого
+     * діапазону до початку, а локальні суми додаються у зворотному
+     * порядку виконавців.
+     */
+    public IntegrationResult integrate(
+            double a,
+            double b,
+            int n,
+            int workers,
+            IntegrationMethod method,
+            AccumulationMode accumulationMode,
+            boolean reverse
     ) {
 
         // Для Сімпсона робоча одиниця — пара інтервалів.
@@ -107,7 +133,8 @@ public class ParallelIntegrationService {
                         a,
                         h,
                         from,
-                        to
+                        to,
+                        reverse
                 );
 
                 futures.add(executor.submit(task));
@@ -116,7 +143,12 @@ public class ParallelIntegrationService {
             double totalSum = 0.0;
 
             // Чекаємо на виконання всіх завдань.
-            for (Future<Double> future : futures) {
+            // За reverse локальні суми додаємо з останньої до першої.
+            for (int k = 0; k < futures.size(); k++) {
+
+                Future<Double> future = futures.get(
+                        reverse ? futures.size() - 1 - k : k
+                );
 
                 double partialResult = future.get();
 

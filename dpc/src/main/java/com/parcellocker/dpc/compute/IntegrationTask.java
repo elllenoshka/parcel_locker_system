@@ -18,6 +18,10 @@ public class IntegrationTask implements Callable<Double> {
     private final int fromInclusive;
     private final int toExclusive;
 
+    // false: сумуємо від fromInclusive до toExclusive,
+    // true: у зворотному порядку.
+    private final boolean reverse;
+
     public IntegrationTask(
             IntegrationFunction function,
             IntegrationMethod method,
@@ -27,7 +31,8 @@ public class IntegrationTask implements Callable<Double> {
             double a,
             double h,
             int fromInclusive,
-            int toExclusive
+            int toExclusive,
+            boolean reverse
     ) {
         this.function = function;
         this.method = method;
@@ -38,6 +43,7 @@ public class IntegrationTask implements Callable<Double> {
         this.h = h;
         this.fromInclusive = fromInclusive;
         this.toExclusive = toExclusive;
+        this.reverse = reverse;
     }
 
     @Override
@@ -48,13 +54,15 @@ public class IntegrationTask implements Callable<Double> {
             return calculateUnsafe();
         }
 
+        int count = toExclusive - fromInclusive;
+
         // Режим 2: спільна сума з блокуванням.
         if (accumulationMode == AccumulationMode.SHARED_LOCKED) {
 
-            for (int i = fromInclusive; i < toExclusive; i++) {
+            for (int k = 0; k < count; k++) {
 
                 sharedAccumulator.addLocked(
-                        contributionAt(i)
+                        contributionAt(indexAt(k))
                 );
             }
 
@@ -64,12 +72,22 @@ public class IntegrationTask implements Callable<Double> {
         // Режим 3: локальна сума.
         double localSum = 0.0;
 
-        for (int i = fromInclusive; i < toExclusive; i++) {
+        for (int k = 0; k < count; k++) {
 
-            localSum += contributionAt(i);
+            localSum += contributionAt(indexAt(k));
         }
 
         return localSum;
+    }
+
+    /**
+     * k-й за порядком сумування індекс у діапазоні цього виконавця.
+     */
+    private int indexAt(int k) {
+
+        return reverse
+                ? toExclusive - 1 - k
+                : fromInclusive + k;
     }
 
     /**
@@ -85,14 +103,16 @@ public class IntegrationTask implements Callable<Double> {
      */
     private Double calculateUnsafe() throws Exception {
 
-        boolean hasWork = fromInclusive < toExclusive;
+        int count = toExclusive - fromInclusive;
+
+        boolean hasWork = count > 0;
 
         double observedValue = 0.0;
         double firstContribution = 0.0;
 
         if (hasWork) {
 
-            firstContribution = contributionAt(fromInclusive);
+            firstContribution = contributionAt(indexAt(0));
 
             // Читаємо спільну суму до синхронізації.
             observedValue = sharedAccumulator.getValue();
@@ -113,14 +133,12 @@ public class IntegrationTask implements Callable<Double> {
         );
 
         // Решта додавань також не захищена.
-        for (int i = fromInclusive + 1;
-             i < toExclusive;
-             i++) {
+        for (int k = 1; k < count; k++) {
 
             double current = sharedAccumulator.getValue();
 
             sharedAccumulator.setValue(
-                    current + contributionAt(i)
+                    current + contributionAt(indexAt(k))
             );
         }
 
