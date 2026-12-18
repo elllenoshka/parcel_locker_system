@@ -73,6 +73,10 @@ function Invoke-ComputeBenchmark {
         -Body $body `
         -TimeoutSec 600
 
+    # Відповідь має вигляд {id, state, result: {...}}:
+    # потрібні поля лежать у result.
+    $job = $response.result
+
     # Перевірка точності
     $expectedReference = 1372.0 / 3.0
 
@@ -80,12 +84,12 @@ function Invoke-ComputeBenchmark {
         / (12.0 * $N * $N)
 
     if ([math]::Abs(
-        [double]$response.reference - $expectedReference
+        [double]$job.reference - $expectedReference
     ) -gt 1e-9) {
         throw "Incorrect reference value"
     }
 
-    if ([double]$response.error -gt (
+    if ([double]$job.error -gt (
         $theoreticalError + 1e-9
     )) {
         throw "Accuracy check failed for workers=$Workers"
@@ -94,10 +98,10 @@ function Invoke-ComputeBenchmark {
     return [PSCustomObject]@{
         workers = $Workers
         iteration = $Iteration
-        wall_s = [double]$response.wall_s
-        value = [double]$response.value
-        reference = [double]$response.reference
-        error = [double]$response.error
+        wall_s = [double]$job.wall_s
+        value = [double]$job.value
+        reference = [double]$job.reference
+        error = [double]$job.error
         n = $N
         method = $Method
         accumulation_mode = "local"

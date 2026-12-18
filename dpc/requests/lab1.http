@@ -39,3 +39,29 @@ Authorization: Bearer dev-token
 Content-Type: application/json
 
 {"drop_id": "d-3", "parcel_id": "p-3", "locker_id": "locker-001", "size": "XL"}
+
+### 9. Пошкоджений JSON (очікуємо 400, Content-Type: application/problem+json)
+POST http://localhost:8000/v1/drop-offs
+Authorization: Bearer dev-token
+Content-Type: application/json
+
+{"drop_id": "d-4",
+
+### 10. Порожнє тіло (очікуємо 400, Content-Type: application/problem+json)
+POST http://localhost:8000/v1/drop-offs
+Authorization: Bearer dev-token
+Content-Type: application/json
+
+### 11. Зайве поле в тілі (очікуємо 400, бо additionalProperties: false)
+POST http://localhost:8000/v1/drop-offs
+Authorization: Bearer dev-token
+Content-Type: application/json
+
+{"drop_id": "d-5", "parcel_id": "p-5", "locker_id": "locker-001", "size": "M", "extra": 1}
+
+### 12. Непідтримуваний Content-Type (очікуємо 415, Content-Type: application/problem+json)
+POST http://localhost:8000/v1/drop-offs
+Authorization: Bearer dev-token
+Content-Type: text/plain
+
+drop_id=d-6

@@ -1,6 +1,7 @@
 package com.parcellocker.dpc.api;
 
 import java.net.URI;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -23,6 +24,7 @@ public class DropOffController {
 
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
     private static final Set<String> SIZES = Set.of("S", "M", "L");
+    private static final Set<String> FIELDS = Set.of("drop_id", "parcel_id", "locker_id", "size");
 
     private final Object admissionLock = new Object();
     private final DropOffRepository dropOffs;
@@ -38,7 +40,8 @@ public class DropOffController {
     }
 
     @PostMapping("/drop-offs")
-    public ResponseEntity<DropOff> accept(@RequestBody DropOffRequest request) {
+    public ResponseEntity<DropOff> accept(@RequestBody Map<String, Object> body) {
+        DropOffRequest request = parse(body);
         validate(request);
 
         if (!cells.exists(request.lockerId(), request.size())) {
@@ -90,6 +93,32 @@ public class DropOffController {
     private ApiException queueFull() {
         return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Queue is full",
                 "The request queue is full, retry later", 1);
+    }
+
+    /**
+     * Контракт: additionalProperties: false, усі поля — рядки. Jackson за замовчуванням
+     * ігнорує зайві поля й перетворює числа на рядки, тому перевіряємо це вручну.
+     */
+    private DropOffRequest parse(Map<String, Object> body) {
+        for (String key : body.keySet()) {
+            if (!FIELDS.contains(key)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid request",
+                        "Unknown field in request body; allowed fields: drop_id, parcel_id, locker_id, size");
+            }
+        }
+        return new DropOffRequest(
+                text(body, "drop_id"),
+                text(body, "parcel_id"),
+                text(body, "locker_id"),
+                text(body, "size"));
+    }
+
+    private String text(Map<String, Object> body, String field) {
+        Object value = body.get(field);
+        if (value != null && !(value instanceof String)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid request", field + " must be a string");
+        }
+        return (String) value;
     }
 
     private void validate(DropOffRequest r) {

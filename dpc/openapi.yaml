@@ -73,6 +73,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Обмежена черга заповнена; запит не прийнято.
           headers:
@@ -144,14 +146,16 @@ paths:
       operationId: computeIntegral
       summary: Паралельне чисельне інтегрування (ЛР2, О2.1)
       description: |
-        Обчислює інтеграл функції lambda(t) = t * (14 - t)
-        на заданому проміжку.
+        Обчислює інтеграл функції lambda(t) = t * (14 - t) на проміжку [a; b]
+        (A = 1, T = 14) пулом Java-потоків; еталон — значення через первісну.
 
-        A = 1, T = 14.
-
-        Використовує пул Java-потоків.
-        order=sequential означає послідовне накопичення
-        локальних сум та їх послідовне об'єднання.
+        Обов'язкові лише a, b, n, workers. method (типово midpoint), order
+        (типово forward) та accumulation_mode (типово local) необов'язкові.
+        order: forward (синонім sequential) — сумування від початку до кінця,
+        reverse — у зворотному порядку.
+        accumulation_mode: local — локальні суми, shared_locked — спільна
+        сума з блокуванням, shared_unsafe — спільна сума без синхронізації
+        (лише для досліду О2.4, результат свідомо неточний).
       x-course: compute
       requestBody:
         required: true
@@ -159,27 +163,21 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: false
               required:
                 - a
                 - b
                 - n
                 - workers
-                - method
-                - order
               properties:
                 a:
                   type: number
-                  minimum: 0
-                  maximum: 14
                 b:
                   type: number
-                  minimum: 0
-                  maximum: 14
                 n:
                   type: integer
                   minimum: 1
                   maximum: 500000000
+                  description: Кількість частин поділу проміжку
                 workers:
                   type: integer
                   enum: [ 1, 2, 4, 8 ]
@@ -189,10 +187,15 @@ paths:
                     - midpoint
                     - trapezoid
                     - simpson
+                  default: midpoint
                 order:
                   type: string
+                  description: Порядок сумування
                   enum:
+                    - forward
+                    - reverse
                     - sequential
+                  default: forward
                 accumulation_mode:
                   type: string
                   enum:
@@ -201,62 +204,65 @@ paths:
                     - local
                   default: local
             examples:
-              midpoint:
+              normal:
                 value:
                   a: 0
                   b: 14
                   n: 100000
                   workers: 4
-                  method: midpoint
-                  order: sequential
       responses:
         '200':
-          description: Розрахунок виконано успішно
+          description: Розрахунок виконано
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - value
-                  - reference
-                  - error
-                  - wall_s
-                  - workers
-                  - n
-                  - method
-                  - order
-                  - accumulation_mode
-                properties:
+                $ref: '#/components/schemas/ComputeJob'
+              examples:
+                done:
                   value:
-                    type: number
-                  reference:
-                    type: number
-                  error:
-                    type: number
-                  wall_s:
-                    type: number
-                  workers:
-                    type: integer
-                  n:
-                    type: integer
-                  method:
-                    type: string
-                  order:
-                    type: string
-                  accumulation_mode:
-                    type: string
-                    enum:
-                      - shared_unsafe
-                      - shared_locked
-                      - local
-                  a:
-                    type: number
-                  b:
-                    type: number
+                    id: 0b6f7c1e-2f4a-4c8e-9d61-1a2b3c4d5e6f
+                    state: done
+                    result:
+                      value: 457.33333335
+                      reference: 457.3333333333
+                      error: 2.3e-08
+                      wall_s: 0.002
+                      workers: 4
+                      n: 100000
+                      method: midpoint
+                      order: forward
+                      accumulation_mode: local
+                      a: 0
+                      b: 14
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+
+  /v1/compute/{id}:
+    get:
+      operationId: getCompute
+      summary: Результат розрахунку за id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Результат
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputeJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 
   /v1/reports/main/refresh:
     post:
@@ -513,6 +519,57 @@ components:
       bearerFormat: opaque
 
   schemas:
+    ComputeJob:
+      type: object
+      required:
+        - id
+        - state
+        - result
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum:
+            - done
+        result:
+          type: object
+          required:
+            - value
+            - reference
+            - error
+            - wall_s
+            - workers
+          properties:
+            value:
+              type: number
+            reference:
+              type: number
+              description: Значення через первісну
+            error:
+              type: number
+              description: Абсолютна похибка
+            wall_s:
+              type: number
+              description: Час розрахунку в сервісі, с
+            workers:
+              type: integer
+            n:
+              type: integer
+            method:
+              type: string
+            order:
+              type: string
+            accumulation_mode:
+              type: string
+              enum:
+                - shared_unsafe
+                - shared_locked
+                - local
+            a:
+              type: number
+            b:
+              type: number
     DropOffRequest:
       type: object
       additionalProperties: false
@@ -624,7 +681,7 @@ components:
 
   responses:
     BadRequest:
-      description: Некоректний запит.
+      description: Некоректний запит (невалідні поля, зайві поля, пошкоджений JSON або порожнє тіло).
       content:
         application/problem+json:
           schema:
@@ -635,6 +692,12 @@ components:
         WWW-Authenticate:
           schema:
             type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: Непідтримуваний Content-Type; очікується application/json.
       content:
         application/problem+json:
           schema:

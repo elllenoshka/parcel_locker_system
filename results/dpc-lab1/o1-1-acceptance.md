@@ -31,7 +31,15 @@
 | 6 | Читання стану запиту | 200; після оброблення — кінцевий стан |
 | 7 | Запит для невідомого поштомата | 404 |
 | 8 | Непідтримуваний розмір комірки | 400 |
+| 9 | Пошкоджений JSON у тілі | 400, `Content-Type: application/problem+json` |
+| 10 | Порожнє тіло запиту | 400, `Content-Type: application/problem+json` |
+| 11 | Зайве поле в тілі (`additionalProperties: false`) | 400 |
+| 12 | Непідтримуваний `Content-Type` | 415, `Content-Type: application/problem+json` |
 
 ## Висновок
 
 Перевірки з `dpc/requests/lab1.http` виконані успішно. API приймає коректні запити, повертає 202 до завершення оброблення, надає маршрут читання стану та відхиляє некоректні запити відповідними HTTP-статусами.
+
+## Відповідність контракту
+
+Усі помилки, зокрема створені самим Spring до виклику контролера, повертаються у форматі Problem Details (`application/problem+json`), як описано в `dpc/openapi.yaml`. Для цього `ApiExceptionHandler` розширює `ResponseEntityExceptionHandler`. Статус 415 додано до контракту для `POST /v1/drop-offs` і `POST /v1/compute`.
