@@ -1,0 +1,61 @@
+
+name: DPC LR6 Pause and Fencing check
+
+on:
+  push:
+    branches:
+      - feature/dpc-etcd-olena
+      - main
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/Dockerfile'
+      - 'dpc/pom.xml'
+      - 'dpc/compose.lr6-pause.yaml'
+      - 'dpc/compose.etcd.yaml'
+      - 'tools/check-lr6-pause.sh'
+      - '.github/workflows/dpc-lr6-pause-check.yml'
+
+  pull_request:
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/Dockerfile'
+      - 'dpc/pom.xml'
+      - 'dpc/compose.lr6-pause.yaml'
+      - 'dpc/compose.etcd.yaml'
+      - 'tools/check-lr6-pause.sh'
+      - '.github/workflows/dpc-lr6-pause-check.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pause-and-fencing-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate script
+        run: bash -n tools/check-lr6-pause.sh
+
+      - name: Validate Compose configuration
+        run: |
+          docker compose \
+            -f dpc/compose.lr6-pause.yaml \
+            -f dpc/compose.etcd.yaml \
+            config --quiet
+
+      - name: Run protected and unprotected experiments
+        shell: bash
+        run: bash tools/check-lr6-pause.sh
+
+      - name: Save experiment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr6-pause-results
+          path: lr6-pause-results/
+          if-no-files-found: warn
