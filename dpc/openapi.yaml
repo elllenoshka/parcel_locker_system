@@ -73,6 +73,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           description: Обмежена черга заповнена; запит не прийнято.
           headers:
@@ -236,6 +238,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
 
   /v1/compute/{id}:
     get:
@@ -432,7 +436,7 @@ components:
 
   responses:
     BadRequest:
-      description: Некоректний запит.
+      description: Некоректний запит (невалідні поля, зайві поля, пошкоджений JSON або порожнє тіло).
       content:
         application/problem+json:
           schema:
@@ -443,6 +447,12 @@ components:
         WWW-Authenticate:
           schema:
             type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: Непідтримуваний Content-Type; очікується application/json.
       content:
         application/problem+json:
           schema:
