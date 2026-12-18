@@ -1,0 +1,289 @@
+name: DPC LR3 Ray check
+
+on:
+  push:
+    branches:
+      - feature/dpc-lab3-ray
+      - main
+    paths:
+      - 'dpc/ray/**'
+      - 'dpc/compose.ray.yaml'
+      - 'dpc/src/**'
+      - 'dpc/Dockerfile'
+      - 'dpc/pom.xml'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-ray-check.yml'
+  pull_request:
+    paths:
+      - 'dpc/ray/**'
+      - 'dpc/compose.ray.yaml'
+      - 'dpc/src/**'
+      - 'dpc/Dockerfile'
+      - 'dpc/pom.xml'
+      - 'compose.yaml'
+      - '.github/workflows/dpc-ray-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ray-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      WORKERS: "4"
+      QUEUE_CAPACITY: "50"
+      IN_FLIGHT_LIMIT: "2"
+      API_TOKEN: dev-token
+      RAY_INTERNAL_TOKEN: ray-local-effect-token
+      RAY_FAILURE_MODE: after_effect_before_ack
+      RAY_FAIL_DROP_ID: ray-failure-test
+      RAY_SLOW_CALL_MIN_MS: "3000"
+      RAY_SLOW_CALL_MAX_MS: "3000"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: |
+          docker compose -f compose.yaml -f dpc/compose.ray.yaml config --quiet
+
+      - name: Start Ray cluster and DPC API
+        run: |
+          docker compose -f compose.yaml -f dpc/compose.ray.yaml up -d --build \
+            postgres ray-head ray-worker-1 ray-worker-2 dpc
+
+      - name: Wait for DPC API and two Ray workers
+        run: |
+          for attempt in $(seq 1 120); do
+            if curl -fsS --max-time 5 http://localhost:8000/health | jq -e '.status == "ok"' &&
+               curl -fsS --max-time 5 http://localhost:8090/health | jq -e '.ray_workers == 2'; then
+              echo "DPC API and two Ray workers are ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: O3.1 and O3.4 - submit task with worker failure
+        run: |
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            -H "Content-Type: application/json" \
+            -X POST http://localhost:8000/v1/drop-offs \
+            -d '{
+              "drop_id": "ray-failure-test",
+              "parcel_id": "parcel-ray-failure",
+              "locker_id": "locker-check",
+              "size": "M"
+            }' | tee failure-request.json
+
+          for attempt in $(seq 1 120); do
+            if curl -fsS http://localhost:8090/health | jq -e '
+              .completed == 1 and
+              .replayed_results == 1 and
+              .in_flight == 0 and
+              .failed == 0
+            '; then
+              curl -fsS \
+                -H "Authorization: Bearer $API_TOKEN" \
+                http://localhost:8000/v1/drop-offs/ray-failure-test \
+                | tee failure-result.json
+
+              jq -e '.state == "done"' failure-result.json
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Ray task did not recover"
+          exit 1
+
+      - name: O3.3 - verify exactly one committed effect
+        run: |
+          count=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
+            "SELECT count(*) FROM drop_off_effects WHERE drop_id='ray-failure-test' AND decision='done';")
+
+          echo "Committed effects: $count"
+          test "$count" = "1"
+
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            http://localhost:8000/v1/locker-cells/locker-check \
+            | tee resource-before-replay.json
+
+          jq -e '
+            .invariant_ok == true and
+            (.cells[] | select(.size == "M") | .used == 1)
+          ' resource-before-replay.json
+
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            -H "X-Ray-Internal-Token: $RAY_INTERNAL_TOKEN" \
+            -H "Content-Type: application/json" \
+            -X POST http://localhost:8000/v1/internal/ray/effects \
+            -d '{
+              "drop_id": "ray-failure-test",
+              "parcel_id": "parcel-ray-failure",
+              "locker_id": "locker-check",
+              "size": "M"
+            }' | tee replay-result.json
+
+          jq -e '
+            .decision == "done" and
+            .replayed == true
+          ' replay-result.json
+
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            http://localhost:8000/v1/locker-cells/locker-check \
+            | tee resource-after-replay.json
+
+          jq -e '
+            .invariant_ok == true and
+            (.cells[] | select(.size == "M") | .used == 1)
+          ' resource-after-replay.json
+
+      - name: O3.2 - verify in-flight limit and queue
+        run: |
+          for i in $(seq 1 8); do
+            curl -fsS \
+              -H "Authorization: Bearer $API_TOKEN" \
+              -H "Content-Type: application/json" \
+              -X POST http://localhost:8000/v1/drop-offs \
+              -d "{
+                \"drop_id\": \"ray-load-$i\",
+                \"parcel_id\": \"parcel-ray-load-$i\",
+                \"locker_id\": \"locker-check\",
+                \"size\": \"M\"
+              }" > /dev/null
+          done
+
+          queued=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
+            "SELECT count(*) FROM drop_offs WHERE drop_id LIKE 'ray-load-%' AND state='queued';")
+
+          echo "Requests waiting in queue: $queued"
+          test "$queued" -gt 0
+          echo "$queued" > queued-count.txt
+
+          for attempt in $(seq 1 120); do
+            if curl -fsS http://localhost:8090/health | jq -e '
+              .completed == 9 and
+              .in_flight == 0 and
+              .failed == 0
+            '; then
+              curl -fsS http://localhost:8090/health | tee ray-metrics.json
+
+              jq -e '
+                .max_in_flight == 2 and
+                .replayed_results == 1 and
+                (.worker_nodes_used | length) == 2
+              ' ray-metrics.json
+
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Load test did not complete"
+          exit 1
+
+      - name: Verify final resource invariant
+        run: |
+          curl -fsS \
+            -H "Authorization: Bearer $API_TOKEN" \
+            http://localhost:8000/v1/locker-cells/locker-check \
+            | tee final-resource.json
+
+          jq -e '
+            .invariant_ok == true and
+            (.cells[] | select(.size == "M") |
+              .used == 9 and .done == 9)
+          ' final-resource.json
+
+          count=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
+            "SELECT count(*) FROM drop_off_effects WHERE decision='done';")
+
+          echo "Total committed effects: $count"
+          test "$count" = "9"
+
+      - name: Verify worker failure and retry evidence
+        run: |
+          docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            logs --no-color ray-head ray-worker-1 ray-worker-2 dpc \
+            > ray-cluster.log
+
+          for worker in ray-worker-1 ray-worker-2; do
+            docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+              exec -T "$worker" sh -c \
+              'grep -h "RAY_FAILURE_AFTER_EFFECT_BEFORE_ACK" /tmp/ray/session_latest/logs/worker-*.out || true'
+          done | tee ray-worker-failure.log
+
+          grep -q 'RAY_FAILURE_AFTER_EFFECT_BEFORE_ACK drop_id=ray-failure-test' \
+            ray-worker-failure.log
+
+          grep -q 'RAY_EFFECT_ACCEPTED drop_id=ray-failure-test decision=done replayed=false' \
+            ray-cluster.log
+
+          grep -q 'DPC_RAY_TASK_DONE drop_id=ray-failure-test decision=done replayed=true' \
+            ray-cluster.log
+
+      - name: Write experiment summary
+        run: |
+          {
+            echo "# DPC LR3 - Ray experiment"
+            echo ""
+            echo "| Item | Result |"
+            echo "|---|---|"
+            echo "| O3.1 Distributed Ray tasks | PASS |"
+            echo "| O3.2 In-flight limit | PASS |"
+            echo "| O3.3 Atomic effect acceptance | PASS |"
+            echo "| O3.4 Worker failure and retry | PASS |"
+            echo "| Accepted tasks | 9 |"
+            echo "| Committed effects | 9 |"
+            echo "| Resource invariant | true |"
+            echo ""
+            echo '## Ray metrics'
+            echo '```json'
+            cat ray-metrics.json
+            echo '```'
+            echo ""
+            echo "Requests waiting in queue: $(cat queued-count.txt)"
+            echo ""
+            echo '## Final resource'
+            echo '```json'
+            cat final-resource.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect cluster logs
+        if: always()
+        run: |
+          docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            logs --no-color > ray-cluster.log || true
+
+      - name: Upload experiment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr3-ray-results
+          path: |
+            *.json
+            queued-count.txt
+            ray-cluster.log
+            ray-worker-failure.log
+          if-no-files-found: warn
+
+      - name: Stop Ray cluster
+        if: always()
+        run: |
+          docker compose -f compose.yaml -f dpc/compose.ray.yaml down -v
