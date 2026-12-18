@@ -4,6 +4,7 @@ package com.api;
 import com.api.dto.CurrentUserResponse;
 import com.api.dto.LoginRequest;
 import com.service.AuthService;
+import com.service.SessionLogoutPublisher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -20,9 +21,17 @@ import org.springframework.web.server.ResponseStatusException;
 public class AuthController {
 
     private final AuthService authService;
+    private final WsConnectionHandler wsConnectionHandler;
+    private final SessionLogoutPublisher sessionLogoutPublisher;
 
-    public AuthController(AuthService authService) {
+    public AuthController(
+            AuthService authService,
+            WsConnectionHandler wsConnectionHandler,
+            SessionLogoutPublisher sessionLogoutPublisher
+    ) {
         this.authService = authService;
+        this.wsConnectionHandler = wsConnectionHandler;
+        this.sessionLogoutPublisher=sessionLogoutPublisher;
     }
 
     @PostMapping("/login")
@@ -38,7 +47,6 @@ public class AuthController {
         return ResponseEntity.ok(user);
     }
 
-
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
@@ -50,12 +58,13 @@ public class AuthController {
             );
         }
 
+        String sessionId = session.getId();
+
+        wsConnectionHandler.closeByHttpSession(sessionId);
+        sessionLogoutPublisher.publish(sessionId);
+
         session.invalidate();
 
-        return ResponseEntity
-                .noContent()
-                .build();
+        return ResponseEntity.noContent().build();
     }
-
-
 }
