@@ -1,0 +1,81 @@
+x-ray-node: &ray-node
+  build:
+    context: ./dpc/ray
+  image: parcel-dpc-ray:2.48.0
+  shm_size: "512m"
+  environment:
+    RAY_USAGE_STATS_ENABLED: "0"
+  restart: "no"
+
+services:
+  ray-head:
+    <<: *ray-node
+    environment:
+      RAY_USAGE_STATS_ENABLED: "0"
+      DPC_URL: http://dpc:8000
+      API_TOKEN: ${API_TOKEN:-dev-token}
+      RAY_INTERNAL_TOKEN: ${RAY_INTERNAL_TOKEN:-ray-local-effect-token}
+      RAY_FAILURE_MODE: ${RAY_FAILURE_MODE:-none}
+      RAY_FAIL_DROP_ID: ${RAY_FAIL_DROP_ID:-}
+      RAY_SLOW_CALL_MIN_MS: ${RAY_SLOW_CALL_MIN_MS:-200}
+      RAY_SLOW_CALL_MAX_MS: ${RAY_SLOW_CALL_MAX_MS:-600}
+
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ray start --head --port=6379 --num-cpus=0 --object-store-memory=100000000 --include-dashboard=false
+        exec python /app/gateway.py
+
+    ports:
+      - "127.0.0.1:8090:8090"
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3).read()"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  ray-worker-1:
+    <<: *ray-node
+    command:
+      - ray
+      - start
+      - --address=ray-head:6379
+      - --num-cpus=1
+      - --object-store-memory=100000000
+      - --block
+    depends_on:
+      ray-head:
+        condition: service_healthy
+
+  ray-worker-2:
+    <<: *ray-node
+    command:
+      - ray
+      - start
+      - --address=ray-head:6379
+      - --num-cpus=1
+      - --object-store-memory=100000000
+      - --block
+    depends_on:
+      ray-head:
+        condition: service_healthy
+
+  dpc:
+    environment:
+      DPC_EXECUTION_MODE: ray
+      RAY_GATEWAY_URL: http://ray-head:8090
+      API_TOKEN: ${API_TOKEN:-dev-token}
+      RAY_INTERNAL_TOKEN: ${RAY_INTERNAL_TOKEN:-ray-local-effect-token}
+      IN_FLIGHT_LIMIT: ${IN_FLIGHT_LIMIT:-2}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ray-head:
+        condition: service_healthy
