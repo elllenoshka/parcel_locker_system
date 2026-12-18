@@ -1,3 +1,4 @@
+
 package com.parcellocker.dpc.service;
 
 import java.util.Locale;
@@ -31,6 +32,7 @@ public class CellAllocator {
 
     private final FencingService fencing;
     private final ObjectProvider<CoordinatorController> coordinator;
+    private final ObjectProvider<CoordinatorPauseExperiment> pauseExperiment;
 
     private final String resourceMode;
     private final long raceDelayMs;
@@ -41,6 +43,7 @@ public class CellAllocator {
             DropOffRepository dropOffs,
             FencingService fencing,
             ObjectProvider<CoordinatorController> coordinator,
+            ObjectProvider<CoordinatorPauseExperiment> pauseExperiment,
             @Value("${app.resource-mode:locked}") String resourceMode,
             @Value("${app.resource-race-delay-ms:0}") long raceDelayMs) {
 
@@ -49,6 +52,7 @@ public class CellAllocator {
         this.dropOffs = dropOffs;
         this.fencing = fencing;
         this.coordinator = coordinator;
+        this.pauseExperiment = pauseExperiment;
 
         this.resourceMode = resourceMode.trim().toLowerCase(Locale.ROOT);
         this.raceDelayMs = raceDelayMs;
@@ -94,7 +98,7 @@ public class CellAllocator {
         if (resourceMode.equals("unprotected")) {
 
             tx.executeWithoutResult(status ->
-                    allocateInTransaction(request, true));
+                    allocateInTransaction(request, true, null));
 
             return;
         }
@@ -103,7 +107,7 @@ public class CellAllocator {
 
         try {
             tx.executeWithoutResult(status ->
-                    allocateInTransaction(request, false));
+                    allocateInTransaction(request, false, null));
         } finally {
             lock.unlock();
         }
@@ -118,10 +122,25 @@ public class CellAllocator {
             String owner,
             long generation) {
 
+        CoordinatorPauseExperiment experiment =
+                pauseExperiment.getIfAvailable();
+
+        // Керована пауза після отримання покоління.
+        // Виконується до відкриття транзакції.
+        if (experiment != null) {
+            experiment.beforeAllocation(
+                    request, owner, generation);
+        }
+
+        // Вимкнення захисту лише для тестового сценарію О6.3.
+        boolean bypassFencing = experiment != null
+                && generation > 0
+                && experiment.bypassFencing(request);
+
         tx.executeWithoutResult(status -> {
 
-            boolean valid =
-                    fencing.checkGeneration(owner, generation);
+            boolean valid = bypassFencing
+                    || fencing.checkGeneration(owner, generation);
 
             var existing = dropOffs.findById(request.dropId())
                     .orElseThrow();
@@ -153,7 +172,8 @@ public class CellAllocator {
             }
 
             boolean accepted =
-                    allocateInTransaction(request, false);
+                    allocateInTransaction(
+                            request, false, experiment);
 
             fencing.recordOperation(
                     owner,
@@ -166,7 +186,8 @@ public class CellAllocator {
 
     private boolean allocateInTransaction(
             DropOffRequest request,
-            boolean demonstrateRace) {
+            boolean demonstrateRace,
+            CoordinatorPauseExperiment experiment) {
 
         Counter counter = cells.findCounter(
                 request.lockerId(),
@@ -180,6 +201,11 @@ public class CellAllocator {
                 counter.used(),
                 counter.total()
         );
+
+        // Контрольна точка експерименту після читання ресурсу.
+        if (experiment != null) {
+            experiment.afterCounterRead(request, counter);
+        }
 
         // Перевірка наявності вільної комірки.
         if (counter.used() >= counter.total()) {
