@@ -110,6 +110,32 @@ jobs:
             (map(.picked_count) | add) == 6
           ' report.jsonl
 
+      - name: Generate and verify large Parquet dataset
+        run: |
+          set -o pipefail
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.sql.shuffle.partitions=4 \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkHistoryGenerator \
+            /data/analytics.jar \
+            100000 42 /data/lr4-large | tee generator.log
+
+          grep -Fx 'Dataset verification: PASSED' generator.log
+
+          {
+            echo "### LR4 O4.1 — Large dataset"
+            echo '```text'
+            cat generator.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Show logs on failure
         if: failure()
         run: docker compose -f dpc/compose.spark.yaml logs --tail=150

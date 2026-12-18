@@ -1,0 +1,253 @@
+name: DPC LR4 Spark Executor failure check
+
+on:
+  push:
+    branches:
+      - feature/dpc-spark-olena
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-executor-failure.yml'
+  pull_request:
+    paths:
+      - 'dpc/analytics/**'
+      - 'dpc/compose.spark.yaml'
+      - '.github/workflows/dpc-spark-executor-failure.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  executor-failure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: dpc/analytics/pom.xml
+
+      - name: Build Java analytics
+        run: mvn -B -ntp -f dpc/analytics/pom.xml -DskipTests package
+
+      - name: Start Spark cluster
+        run: docker compose -f dpc/compose.spark.yaml up -d
+
+      - name: Check Spark workers
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8088/json/ -o /tmp/spark-master.json; then
+              if jq -e '.aliveworkers == 2' /tmp/spark-master.json; then
+                echo "Spark Master and two Workers are running"
+                exit 0
+              fi
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Prepare experiment
+        run: |
+          mkdir -p evidence/events
+
+          docker compose -f dpc/compose.spark.yaml exec -T -u 0 spark-master chmod 1777 /data
+
+          docker compose -f dpc/compose.spark.yaml cp dpc/analytics/target/dpc-analytics-0.1.0-SNAPSHOT.jar spark-master:/data/analytics.jar
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            mkdir -p /data/lr4-failure-events
+
+      - name: Generate large dataset
+        run: |
+          set -o pipefail
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.sql.shuffle.partitions=4 \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkHistoryGenerator \
+            /data/analytics.jar \
+            100000 42 /data/lr4-large \
+            | tee evidence/dataset.log
+
+          grep -Fx 'Dataset verification: PASSED' evidence/dataset.log
+
+      - name: Run controlled executor failure experiment
+        run: |
+          set -o pipefail
+
+          docker compose -f dpc/compose.spark.yaml exec -T spark-master \
+            /opt/spark/bin/spark-submit \
+            --master spark://spark-master:7077 \
+            --deploy-mode client \
+            --conf spark.driver.host=spark-master \
+            --conf spark.task.maxFailures=4 \
+            --conf spark.stage.maxConsecutiveAttempts=4 \
+            --conf spark.speculation=false \
+            --conf spark.eventLog.enabled=true \
+            --conf spark.eventLog.compress=false \
+            --conf spark.eventLog.rolling.enabled=false \
+            --conf spark.eventLog.dir=file:///data/lr4-failure-events \
+            --executor-memory 512m \
+            --executor-cores 1 \
+            --total-executor-cores 2 \
+            --class com.parcellocker.analytics.SparkExecutorFailureExperiment \
+            /data/analytics.jar \
+            /data/lr4-large/history \
+            /data/lr4-large/lockers \
+            /data/lr4-failure \
+            --inject-executor-failure \
+            | tee evidence/recovery.log
+
+          grep -Fx 'Executor failure: TRIGGERED' evidence/recovery.log
+          grep -Fx 'Report recovery: PASSED' evidence/recovery.log
+          grep -Fx 'Reference comparison: PASSED' evidence/recovery.log
+
+      - name: Collect executor failure evidence
+        run: |
+          docker compose -f dpc/compose.spark.yaml cp \
+            spark-master:/data/lr4-failure/executor-failure.txt \
+            evidence/executor-failure.txt
+
+          docker compose -f dpc/compose.spark.yaml cp \
+            spark-master:/data/lr4-failure-events/. \
+            evidence/events
+
+          cat evidence/executor-failure.txt
+
+      - name: Verify executor loss and task retry
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          marker = {}
+
+          for line in Path("evidence/executor-failure.txt").read_text().splitlines():
+              key, value = line.split("=", 1)
+              marker[key] = value
+
+          executor = marker["executor"]
+          stage = int(marker["stage"])
+          partition = int(marker["partition"])
+          task_id = int(marker["taskAttemptId"])
+
+          events = []
+
+          for path in Path("evidence/events").rglob("*"):
+              if not path.is_file():
+                  continue
+              if path.name.startswith((".", "appstatus")):
+                  continue
+
+              with path.open(encoding="utf-8") as stream:
+                  for line in stream:
+                      if line.strip():
+                          events.append(json.loads(line))
+
+          removals = [
+              event for event in events
+              if event.get("Event") == "SparkListenerExecutorRemoved"
+              and str(event.get("Executor ID")) == executor
+          ]
+
+          failed_tasks = []
+          recovered_tasks = []
+
+          for event in events:
+              if event.get("Event") != "SparkListenerTaskEnd":
+                  continue
+
+              info = event.get("Task Info") or {}
+              reason = (event.get("Task End Reason") or {}).get("Reason")
+
+              if info.get("Task ID") == task_id and reason != "Success":
+                  failed_tasks.append(event)
+
+              task_partition = info.get("Partition ID", info.get("Index"))
+
+              if (
+                  event.get("Stage ID") == stage
+                  and task_partition == partition
+                  and info.get("Task ID") != task_id
+                  and str(info.get("Executor ID")) != executor
+                  and reason == "Success"
+              ):
+                  recovered_tasks.append(event)
+
+          if not removals:
+              raise RuntimeError("Executor removal was not recorded")
+
+          if not failed_tasks:
+              raise RuntimeError("Failed task was not recorded")
+
+          if not recovered_tasks:
+              raise RuntimeError("Successful task retry was not recorded")
+
+          recovered = recovered_tasks[0]["Task Info"]
+
+          lines = [
+              f"Lost executor: {executor}",
+              f"Failed stage: {stage}",
+              f"Failed partition: {partition}",
+              f"Failed task ID: {task_id}",
+              f"Recovery executor: {recovered['Executor ID']}",
+              f"Recovered task ID: {recovered['Task ID']}",
+              "Executor removal verification: PASSED",
+              "Task retry verification: PASSED"
+          ]
+
+          result = "\n".join(lines) + "\n"
+
+          Path("evidence/failure-verification.txt").write_text(
+              result, encoding="utf-8"
+          )
+
+          print(result)
+          PY
+
+      - name: Publish experiment summary
+        run: |
+          {
+            echo "## LR4 O4.5 — Spark executor failure"
+
+            echo "### Failure and retry evidence"
+            echo '```text'
+            cat evidence/failure-verification.txt
+            echo '```'
+
+            echo "### Recovered report"
+            echo '```text'
+            grep -E 'Execution time|Groups:|Parcel count:|Picked count:|Report recovery:|Reference comparison:' evidence/recovery.log
+            echo '```'
+
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-lr4-executor-failure-results
+          path: evidence/
+          retention-days: 30
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f dpc/compose.spark.yaml logs --tail=200
+
+      - name: Stop Spark cluster
+        if: always()
+        run: docker compose -f dpc/compose.spark.yaml down -v
