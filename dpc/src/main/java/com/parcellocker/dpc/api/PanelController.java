@@ -8,8 +8,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -84,6 +86,11 @@ public class PanelController {
     @GetMapping("/batch")
     public Map<String, List<PanelRow>> batch() throws IOException {
         Map<Key, long[]> counts = new HashMap<>();
+
+        // О5.1 та О5.5 — усунення дублікатів у скінченному
+        // контрольному наборі подій за стабільним event_id.
+        Set<String> processedEventIds = new HashSet<>();
+
         Instant maxEventTime = null;
 
         for (String line : Files.readAllLines(eventsFile)) {
@@ -94,6 +101,8 @@ public class PanelController {
             Event event = mapper.readValue(line, Event.class);
 
             if (event.event_time() == null
+                    || event.event_id() == null
+                    || event.event_id().isBlank()
                     || event.locker_id() == null
                     || !("drop".equals(event.kind())
                     || "pickup".equals(event.kind()))) {
@@ -106,7 +115,13 @@ public class PanelController {
                 maxEventTime = time;
             }
 
+            // Повторна подія не змінює результат.
+            if (!processedEventIds.add(event.event_id())) {
+                continue;
+            }
+
             Instant start = time.truncatedTo(ChronoUnit.HOURS);
+
             Key key = new Key(event.locker_id(), start);
 
             long[] values = counts.computeIfAbsent(
@@ -130,6 +145,7 @@ public class PanelController {
 
         for (var entry : counts.entrySet()) {
             Key key = entry.getKey();
+
             Instant end = key.start().plus(1, ChronoUnit.HOURS);
 
             if (!end.isAfter(watermark)) {
@@ -145,6 +161,7 @@ public class PanelController {
         }
 
         rows.sort(ORDER);
+
         return Map.of("items", rows);
     }
 }
