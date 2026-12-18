@@ -1051,6 +1051,63 @@ paths:
                 status: 403
                 detail: Request rejected by CSRF protection.
                 instance: /v1/auth/logout
+  /v1/ws-tickets:
+    post:
+      tags:
+        - WebSocket
+      summary: Create a one-time WebSocket ticket
+      description: |
+        Creates a short-lived, one-time ticket for establishing a WebSocket
+        connection. Requires an authenticated HTTP session.
+        The ticket expires after 30 seconds and can only be used once.
+      operationId: createWsTicket
+      responses:
+        '200':
+          description: WebSocket ticket successfully created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WsTicketResponse'
+        '401':
+          description: A valid session is required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Unauthorized
+                status: 401
+                detail: A valid session is required.
+                instance: /v1/ws-tickets
+  /v1/ws:
+    get:
+      tags:
+        - WebSocket
+      summary: Establish a WebSocket connection
+      description: |
+        WebSocket endpoint. A one-time ticket obtained from
+        POST /v1/ws-tickets must be supplied as the `ticket` query parameter.
+
+        The ticket is consumed during the handshake and cannot be reused.
+        The connection is rejected if the ticket is invalid, expired,
+        or already used. Only requests from the allowed Origin are accepted.
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema:
+            type: string
+          description: One-time WebSocket ticket.
+      operationId: establishWebSocketConnection
+      responses:
+        '101':
+          description: WebSocket connection established.
+        '401':
+          description: Invalid, expired, or already used ticket.
+        '403':
+          description: Origin is not allowed.
+
 components:
   headers:
     X-Request-ID:
@@ -1280,6 +1337,19 @@ components:
             - object
             - "null"
           additionalProperties: true
+    WsTicketResponse:
+      type: object
+      required:
+        - ticket
+        - expiresAt
+      properties:
+        ticket:
+          type: string
+          description: One-time WebSocket ticket. Valid for 30 seconds.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Ticket expiration timestamp.
     UpdateRecipientPhoneRequest:
       type: object
       additionalProperties: false

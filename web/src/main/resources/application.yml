@@ -28,8 +28,15 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
+  consumer:
+    group-id: ${KAFKA_CONSUMER_GROUP_ID:ws-logout-default}
+    key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    auto-offset-reset: latest
 
 
 app:
+  ws:
+    logout-topic: ws-session-events
   outbox:
     topic: ${OUTBOX_TOPIC:parcel-events}
