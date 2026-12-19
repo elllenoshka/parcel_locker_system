@@ -1,0 +1,48 @@
+services:
+  pickup-kafka-init:
+    image: apache/kafka:3.9.1
+
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+    entrypoint: ["/bin/bash", "-c"]
+
+    command:
+      - |
+        set -e
+
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:9092 \
+          --create --if-not-exists \
+          --topic parcel-events \
+          --partitions 1 \
+          --replication-factor 1
+
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:9092 \
+          --create --if-not-exists \
+          --topic pickup-code-results \
+          --partitions 1 \
+          --replication-factor 1
+
+    restart: "no"
+
+  dpc:
+    environment:
+      DPC_PICKUP_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DPC_PICKUP_REQUEST_TOPIC: parcel-events
+      DPC_PICKUP_RESULT_TOPIC: pickup-code-results
+      DPC_PICKUP_GROUP_ID: dpc-pickup-code
+      DPC_PICKUP_PUBLISH_DELAY_MS: "1000"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+      kafka:
+        condition: service_healthy
+
+      pickup-kafka-init:
+        condition: service_completed_successfully

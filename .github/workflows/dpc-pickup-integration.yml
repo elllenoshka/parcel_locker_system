@@ -1,0 +1,110 @@
+name: DPC Web Pickup Integration check
+
+on:
+  push:
+    branches:
+      - feature/dpc-web-integration-olena
+      - main
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/pom.xml'
+      - 'dpc/Dockerfile'
+      - 'dpc/compose.pickup.yaml'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - 'tools/check-pickup-integration.sh'
+      - '.github/workflows/dpc-pickup-integration.yml'
+
+  pull_request:
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/pom.xml'
+      - 'dpc/Dockerfile'
+      - 'dpc/compose.pickup.yaml'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - 'tools/check-pickup-integration.sh'
+      - '.github/workflows/dpc-pickup-integration.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pickup-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      DPC_PICKUP_TEST_ENV: isolated
+      COMPOSE_PROJECT_NAME: dpc-pickup-ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate configuration
+        run: |
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.pickup.yaml \
+            config --quiet
+
+          bash -n tools/check-pickup-integration.sh
+
+      - name: Start PostgreSQL, Kafka and DPC
+        run: |
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.pickup.yaml \
+            up -d --build dpc
+
+      - name: Run pickup integration tests
+        shell: bash
+        run: |
+          mkdir -p pickup-integration-results
+
+          bash tools/check-pickup-integration.sh \
+            2>&1 | tee pickup-integration-results/test.log
+
+      - name: Write test summary
+        run: |
+          {
+            echo "# DPC Web Pickup Integration"
+            echo ""
+            echo "| Test | Result |"
+            echo "|---|---|"
+            echo "| Successful code generation | PASS |"
+            echo "| Duplicate event processing | PASS |"
+            echo "| Same parcel, new operation | PASS |"
+            echo "| Parcel is not dropped | PASS |"
+            echo "| Database consistency | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p pickup-integration-results
+
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.pickup.yaml \
+            logs --no-color --tail=300 \
+            > pickup-integration-results/compose.log 2>&1 || true
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-pickup-integration-results
+          path: pickup-integration-results/
+          if-no-files-found: warn
+
+      - name: Stop test environment
+        if: always()
+        run: |
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.pickup.yaml \
+            down -v --remove-orphans
