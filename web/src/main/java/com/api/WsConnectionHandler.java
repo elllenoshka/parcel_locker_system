@@ -1,10 +1,14 @@
+
 package com.api;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+import java.io.IOException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -16,7 +20,14 @@ public class WsConnectionHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
-        connections.put(session.getId(), session);
+        WebSocketSession safeSession =
+                new ConcurrentWebSocketSessionDecorator(
+                        session,
+                        10_000,
+                        512 * 1024
+                );
+
+        connections.put(session.getId(), safeSession);
     }
 
     @Override
@@ -25,6 +36,25 @@ public class WsConnectionHandler extends TextWebSocketHandler {
             CloseStatus status
     ) {
         connections.remove(session.getId());
+    }
+
+    public void sendToUser(String userId, String message) {
+        connections.values().forEach(session -> {
+            Object connectedUserId =
+                    session.getAttributes().get("userId");
+
+            if (userId.equals(connectedUserId) && session.isOpen()) {
+                try {
+                    session.sendMessage(new TextMessage(message));
+                } catch (IOException e) {
+                    try {
+                        session.close(CloseStatus.SERVER_ERROR);
+                    } catch (IOException ignored) {
+                        // Connection may already be closed.
+                    }
+                }
+            }
+        });
     }
 
     public void closeByHttpSession(String httpSessionId) {
