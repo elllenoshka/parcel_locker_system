@@ -1,0 +1,54 @@
+
+x-coordinator-env: &coordinator-env
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
+  SPRING_DATASOURCE_USERNAME: dpc
+  SPRING_DATASOURCE_PASSWORD: dpc_local
+  SPRING_PROFILES_ACTIVE: lr6-pause-experiment
+  API_TOKEN: dev-token
+  APP_COORDINATOR_ENABLED: "true"
+  APP_ETCD_URL: http://etcd:2379
+  APP_COORDINATOR_EXPERIMENT_UNPROTECTED: "${LR6_UNPROTECTED:-false}"
+
+x-coordinator: &coordinator
+  image: dpc-lr6-pause:local
+  depends_on:
+    postgres:
+      condition: service_healthy
+    etcd:
+      condition: service_healthy
+  restart: "no"
+
+services:
+  postgres:
+    image: postgres:17.11
+    environment:
+      POSTGRES_USER: dpc
+      POSTGRES_PASSWORD: dpc_local
+      POSTGRES_DB: dpc
+    volumes:
+      - lr6-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dpc -d dpc"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  coordinator-a:
+    <<: *coordinator
+    build: .
+    environment:
+      <<: *coordinator-env
+      APP_COORDINATOR_ID: coordinator-a
+    ports:
+      - "127.0.0.1:18000:8000"
+
+  coordinator-b:
+    <<: *coordinator
+    environment:
+      <<: *coordinator-env
+      APP_COORDINATOR_ID: coordinator-b
+    ports:
+      - "127.0.0.1:18003:8000"
+
+volumes:
+  lr6-pgdata:
