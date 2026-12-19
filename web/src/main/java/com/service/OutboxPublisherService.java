@@ -1,8 +1,9 @@
-
 package com.service;
 
 import com.db.entity.OutboxEventEntity;
 import com.db.repository.OutboxEventRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -20,16 +21,22 @@ public class OutboxPublisherService {
 
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafkaTemplate;
+    private final ObjectMapper objectMapper;
+
+    @Value("${app.notifications.topic}")
+    private String notificationsTopic;
 
     @Value("${app.outbox.topic}")
     private String topic;
 
     public OutboxPublisherService(
             OutboxEventRepository repository,
-            KafkaTemplate<String, String> kafkaTemplate
+            KafkaTemplate<String, String> kafkaTemplate,
+            ObjectMapper objectMapper
     ) {
         this.repository = repository;
         this.kafkaTemplate = kafkaTemplate;
+        this.objectMapper = objectMapper;
     }
 
     @Scheduled(fixedDelay = 2000)
@@ -40,10 +47,35 @@ public class OutboxPublisherService {
 
         for (OutboxEventEntity event : events) {
             try {
+                boolean isNotification =
+                        "notification.created".equals(event.getEventType());
+
+                String targetTopic = isNotification
+                        ? notificationsTopic
+                        : topic;
+
+                String messageKey = event.getEntityId();
+
+                if (isNotification) {
+                    JsonNode payload =
+                            objectMapper.readTree(event.getPayload());
+
+                    JsonNode userId = payload.get("userId");
+
+                    if (userId == null || userId.isNull()
+                            || userId.asText().isBlank()) {
+                        throw new IllegalArgumentException(
+                                "Notification event has no userId"
+                        );
+                    }
+
+                    messageKey = userId.asText();
+                }
+
                 ProducerRecord<String, String> record =
                         new ProducerRecord<>(
-                                topic,
-                                event.getEntityId(),
+                                targetTopic,
+                                messageKey,
                                 event.getPayload()
                         );
 
@@ -72,6 +104,7 @@ public class OutboxPublisherService {
                 int attempts = event.getAttempts() == null
                         ? 1
                         : event.getAttempts() + 1;
+
                 event.setAttempts(attempts);
 
                 long delaySeconds = Math.min(
@@ -84,8 +117,10 @@ public class OutboxPublisherService {
                 );
 
                 String error = e.getMessage();
+
                 event.setLastError(
-                        error == null ? "Kafka publish failed"
+                        error == null
+                                ? "Kafka publish failed"
                                 : error.substring(0, Math.min(error.length(), 1000))
                 );
             }

@@ -80,22 +80,45 @@ services:
           --topic ws-session-events \
           --partitions 1 \
           --replication-factor 1
+        
+        /opt/kafka/bin/kafka-topics.sh \
+          --bootstrap-server kafka:9092 \
+          --create --if-not-exists \
+          --topic notifications \
+          --partitions 1 \
+          --replication-factor 1
     restart: "no"
 
   app-a:
     <<: *web-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       <<: *web-server-env
       INSTANCE: app-a
       KAFKA_CONSUMER_GROUP_ID: ws-logout-app-a
+      NOTIFICATIONS_GROUP_ID: notifications-app-a
     ports:
       - "${APP_A_PORT:-8001}:8080"
   app-b:
     <<: *web-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       <<: *web-server-env
       INSTANCE: app-b
       KAFKA_CONSUMER_GROUP_ID: ws-logout-app-b
+      NOTIFICATIONS_GROUP_ID: notifications-app-b
     ports:
       - "${APP_B_PORT:-8002}:8080"
 
