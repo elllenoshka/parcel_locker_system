@@ -74,7 +74,24 @@ def request(
 
 
 def web_request(path, **kwargs):
-    return request(web, WEB, path, **kwargs)
+    headers = kwargs.pop("headers", {}) or {}
+
+    if kwargs.get("method", "GET") in {
+        "POST", "PUT", "PATCH", "DELETE"
+    }:
+        headers = {
+            "Origin": "http://localhost:63342",
+            "Sec-Fetch-Site": "same-site",
+            **headers,
+        }
+
+    return request(
+        web,
+        WEB,
+        path,
+        headers=headers,
+        **kwargs,
+    )
 
 
 def dpc_request(path, **kwargs):
