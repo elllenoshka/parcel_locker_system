@@ -1,6 +1,9 @@
 
 package com.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -14,6 +17,11 @@ import java.util.concurrent.ConcurrentMap;
 
 @Component
 public class WsConnectionHandler extends TextWebSocketHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(WsConnectionHandler.class);
+
+    @Value("${INSTANCE:unknown}")
+    private String instance;
 
     private final ConcurrentMap<String, WebSocketSession> connections =
             new ConcurrentHashMap<>();
@@ -38,15 +46,30 @@ public class WsConnectionHandler extends TextWebSocketHandler {
         connections.remove(session.getId());
     }
 
-    public void sendToUser(String userId, String message) {
-        connections.values().forEach(session -> {
+    public void sendToUser(String userId, String message, String notificationId) {
+        int localConnections = 0;
+        int openConnections = 0;
+        int sent = 0;
+        int failed = 0;
+
+        for (WebSocketSession session : connections.values()) {
             Object connectedUserId =
                     session.getAttributes().get("userId");
 
-            if (userId.equals(connectedUserId) && session.isOpen()) {
+            if (!userId.equals(connectedUserId)) {
+                continue;
+            }
+
+            localConnections++;
+            if (session.isOpen()) {
+                openConnections++;
                 try {
                     session.sendMessage(new TextMessage(message));
+                    sent++;
                 } catch (IOException e) {
+                    failed++;
+                    log.warn("notification_ws_send_failed instance={} notificationId={} error={}",
+                            instance, notificationId, e.getClass().getSimpleName());
                     try {
                         session.close(CloseStatus.SERVER_ERROR);
                     } catch (IOException ignored) {
@@ -54,7 +77,10 @@ public class WsConnectionHandler extends TextWebSocketHandler {
                     }
                 }
             }
-        });
+        }
+
+        log.info("notification_ws_dispatch instance={} notificationId={} localConnections={} openConnections={} sent={} failed={}",
+                instance, notificationId, localConnections, openConnections, sent, failed);
     }
 
     public void closeByHttpSession(String httpSessionId) {
