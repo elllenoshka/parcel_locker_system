@@ -6,10 +6,10 @@ services:
       WEB_INTERNAL_TOKEN: locker-sync-ci-token
 
     volumes:
-      - ./tools/check-locker-sync.py:/mock.py:ro
+      - ./tools/check-locker-sync.py:/app/tools/check-locker-sync.py:ro
       - ./locker-sync-results:/data:ro
 
-    command: ["python", "/mock.py", "mock"]
+    command: ["python", "/app/tools/check-locker-sync.py", "mock"]
 
   dpc:
     environment:
