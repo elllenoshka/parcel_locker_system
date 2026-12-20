@@ -1,0 +1,36 @@
+services:
+  mock-web:
+    image: python:3.12-alpine
+
+    environment:
+      WEB_INTERNAL_TOKEN: locker-sync-ci-token
+
+    volumes:
+      - ./tools/check-locker-sync.py:/app/tools/check-locker-sync.py:ro
+      - ./locker-sync-results:/data:ro
+
+    command: ["python", "/app/tools/check-locker-sync.py", "mock"]
+
+  dpc:
+    environment:
+      DPC_LOCKER_SYNC_ENABLED: "true"
+
+      WEB_LOCKER_SNAPSHOT_URL: http://mock-web:8080/v1/internal/lockers/snapshot
+
+      WEB_INTERNAL_TOKEN: locker-sync-ci-token
+
+      DPC_LOCKER_SYNC_RETRY_DELAY_MS: "1000"
+      DPC_LOCKER_SYNC_TIMEOUT_MS: "5000"
+
+      RESOURCE_MODE: locked
+      RESOURCE_RACE_DELAY_MS: "0"
+
+      DPC_EXECUTION_MODE: local
+      DPC_PICKUP_ENABLED: "false"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+      mock-web:
+        condition: service_started
