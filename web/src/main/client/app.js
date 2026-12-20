@@ -373,8 +373,10 @@ form.addEventListener("submit", async (event) => {
             field.disabled = false;
         });
 
-        updateAuthUI();
-        button.textContent = "Забронювати комірку";
+        if (currentUser) {
+            clearParcels();
+            loadAllParcels();
+        }
     }
 });
 
@@ -392,7 +394,6 @@ let currentUser = null;
 let authBusy = true;
 
 const parcelsSection = document.querySelector("#parcels-section");
-const refreshParcelsButton = document.querySelector("#refresh-parcels");
 const parcelsMessage = document.querySelector("#parcels-message");
 const parcelsList = document.querySelector("#parcels-list");
 
@@ -648,6 +649,7 @@ function renderParcels(items) {
             `Комірка: ${parcel.cellId}\n` +
             `Розмір: ${parcel.size}\n` +
             `Вага: ${parcel.weightG} г\n` +
+            `Телефон отримувача: ${parcel.recipientPhone || "не вказано"}\n` +
             `Статус: ${statusLabels[parcel.status] ?? parcel.status}`;
 
         if (
@@ -780,7 +782,7 @@ async function loadAllParcels() {
                 "Сесія завершилася. Увійдіть знову.";
         } else {
             parcelsMessage.textContent = error.name === "AbortError"
-                ? "Час очікування вичерпано. Оновіть список ще раз."
+                ? "Час очікування вичерпано. Оновіть сторінку, щоб повторити завантаження."
                 : `Не вдалося завантажити всі посилки. ${error.message}`;
         }
     } finally {
@@ -801,10 +803,6 @@ function updateAuthUI() {
         clearParcels();
         clearPickupOperation();
     }
-
-    refreshParcelsButton.disabled =
-        authBusy || submitting || parcelsLoading ||
-        pickupController !== null;
 
     parcelsList.querySelectorAll("[data-pickup-code]")
         .forEach(pickupButton => {
@@ -876,6 +874,10 @@ async function checkSession() {
     } finally {
         authBusy = false;
         updateAuthUI();
+
+        if (currentUser) {
+            loadAllParcels();
+        }
     }
 }
 
@@ -932,6 +934,10 @@ loginForm.addEventListener("submit", async (event) => {
         authBusy = false;
         loginButton.textContent = "Увійти";
         updateAuthUI();
+
+        if (currentUser) {
+            loadAllParcels();
+        }
     }
 });
 
@@ -978,8 +984,6 @@ logoutButton.addEventListener("click", async () => {
         updateAuthUI();
     }
 });
-
-refreshParcelsButton.addEventListener("click", loadAllParcels);
 
 stopPickupButton.addEventListener("click", () => {
     pickupController?.abort();
