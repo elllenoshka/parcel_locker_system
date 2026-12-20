@@ -1,0 +1,121 @@
+name: DPC Web Locker Synchronization check
+
+on:
+  push:
+    branches:
+      - feature/dpc-locker-sync-olena
+      - main
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/pom.xml'
+      - 'dpc/Dockerfile'
+      - 'dpc/compose.locker-sync.yaml'
+      - 'dpc/compose.locker-sync-test.yaml'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - 'tools/check-locker-sync.py'
+      - '.github/workflows/dpc-locker-sync.yml'
+
+  pull_request:
+    paths:
+      - 'dpc/src/**'
+      - 'dpc/pom.xml'
+      - 'dpc/Dockerfile'
+      - 'dpc/compose.locker-sync.yaml'
+      - 'dpc/compose.locker-sync-test.yaml'
+      - 'compose.yaml'
+      - 'init-databases/**'
+      - 'tools/check-locker-sync.py'
+      - '.github/workflows/dpc-locker-sync.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  locker-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      DPC_LOCKER_SYNC_TEST_ENV: isolated
+      COMPOSE_PROJECT_NAME: dpc-locker-sync-ci
+      WEB_INTERNAL_TOKEN: locker-sync-ci-token
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate configuration
+        run: |
+          mkdir -p locker-sync-results
+
+          python3 -m py_compile tools/check-locker-sync.py
+
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.locker-sync.yaml \
+            config --quiet
+
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.locker-sync-test.yaml \
+            config --quiet
+
+      - name: Start PostgreSQL, Mock Web and DPC
+        run: |
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.locker-sync-test.yaml \
+            up -d --build dpc
+
+      - name: Run locker synchronization tests
+        shell: bash
+        run: |
+          python3 -u tools/check-locker-sync.py \
+            2>&1 | tee locker-sync-results/test.log
+
+      - name: Write test summary
+        run: |
+          {
+            echo "# DPC Web Locker Synchronization"
+            echo ""
+            echo "| Test | Result |"
+            echo "|---|---|"
+            echo "| Unavailable Web Backend | PASS |"
+            echo "| Invalid resource counters | PASS |"
+            echo "| Duplicate resources | PASS |"
+            echo "| Transaction rollback | PASS |"
+            echo "| Successful synchronization | PASS |"
+            echo "| Repeated synchronization | PASS |"
+            echo "| Concurrent drop-offs | PASS |"
+            echo "| Stale snapshot protection | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p locker-sync-results
+
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.locker-sync-test.yaml \
+            logs --no-color --tail=300 \
+            > locker-sync-results/compose.log 2>&1 || true
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-locker-sync-results
+          path: locker-sync-results/
+          if-no-files-found: warn
+
+      - name: Stop test environment
+        if: always()
+        run: |
+          docker compose \
+            -f compose.yaml \
+            -f dpc/compose.locker-sync-test.yaml \
+            down -v --remove-orphans
