@@ -1,0 +1,29 @@
+services:
+  app-a:
+    environment:
+      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+
+  app-b:
+    environment:
+      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+
+  dpc:
+    environment:
+      DPC_LOCKER_SYNC_ENABLED: "true"
+
+      WEB_LOCKER_SNAPSHOT_URL: ${WEB_LOCKER_SNAPSHOT_URL:-http://app-a:8080/v1/internal/lockers/snapshot}
+
+      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+
+      DPC_LOCKER_SYNC_RETRY_DELAY_MS: "5000"
+      DPC_LOCKER_SYNC_TIMEOUT_MS: "5000"
+
+      RESOURCE_MODE: locked
+      DPC_EXECUTION_MODE: local
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+      app-a:
+        condition: service_started
