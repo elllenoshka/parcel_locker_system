@@ -9,8 +9,10 @@ import com.db.repository.OperationRepository;
 import com.db.repository.OutboxEventRepository;
 import com.db.repository.ProcessedMessageRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,19 +30,22 @@ public class PickupCodeResultService {
     private final NotificationRepository notificationRepository;
     private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
 
     public PickupCodeResultService(
             OperationRepository operationRepository,
             ProcessedMessageRepository processedMessageRepository,
             NotificationRepository notificationRepository,
             OutboxEventRepository outboxEventRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate
     ) {
         this.operationRepository = operationRepository;
         this.processedMessageRepository = processedMessageRepository;
         this.notificationRepository = notificationRepository;
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional
@@ -65,10 +70,76 @@ public class PickupCodeResultService {
             return;
         }
 
+        JsonNode result;
+
+        try {
+            result = objectMapper.readTree(resultJson);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException(
+                    "Invalid pickup result JSON", e
+            );
+        }
+
+        if (!"pickup_code.issue".equals(operation.getOperationType())
+                || !"pickup_code.issue".equals(
+                result.path("operationType").asText())
+                || !operation.getParcelId().equals(
+                result.path("parcelId").asText())
+                || !operationId.equals(
+                result.path("operationId").asText())) {
+            throw new IllegalArgumentException(
+                    "Pickup result does not match operation"
+            );
+        }
+
+        String status = result.path("status").asText();
+        String notificationType;
+
+        if ("succeeded".equals(status)) {
+
+            if (result.path("pickupCode").asText("").isBlank()) {
+                throw new IllegalArgumentException(
+                        "Pickup result has no pickupCode"
+                );
+            }
+
+            operation.setStatus("succeeded");
+            operation.setResult(resultJson);
+            operation.setErrorCode(null);
+            operation.setErrorMessage(null);
+
+            notificationType = "pickup_code.issued";
+
+        } else if ("failed".equals(status)) {
+
+            String errorCode = result.path("error")
+                    .path("code").asText(null);
+
+            String errorMessage = result.path("error")
+                    .path("message").asText(null);
+
+            if (errorCode == null || errorCode.isBlank()
+                    || errorMessage == null || errorMessage.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Pickup result has invalid error"
+                );
+            }
+
+            operation.setStatus("failed");
+            operation.setResult(null);
+            operation.setErrorCode(errorCode);
+            operation.setErrorMessage(errorMessage);
+
+            notificationType = "pickup_code.issue_failed";
+
+        } else {
+            throw new IllegalArgumentException(
+                    "Unexpected pickup result status: " + status
+            );
+        }
+
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 
-        operation.setStatus("succeeded");
-        operation.setResult(resultJson);
         operation.setVersion(operation.getVersion() + 1);
         operation.setUpdatedAt(now);
         operation.setFinishedAt(now);
@@ -78,8 +149,9 @@ public class PickupCodeResultService {
         NotificationEntity notification = new NotificationEntity();
         notification.setId(UUID.randomUUID().toString());
         notification.setUserId(operation.getOwnerId());
+        notification.setPosition(nextNotificationPosition(operation.getOwnerId()));
         notification.setEventId(eventId);
-        notification.setType("pickup_code.issued");
+        notification.setType(notificationType);
         notification.setPayload(resultJson);
         notification.setCreatedAt(now);
 
@@ -88,18 +160,11 @@ public class PickupCodeResultService {
         ObjectNode eventPayload = objectMapper.createObjectNode();
 
         eventPayload.put("notificationId", notification.getId());
+        eventPayload.put("position", Long.toString(notification.getPosition()));
         eventPayload.put("userId", notification.getUserId());
         eventPayload.put("eventId", notification.getEventId());
         eventPayload.put("type", notification.getType());
-
-        try {
-            eventPayload.set("payload", objectMapper.readTree(notification.getPayload()));
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException(
-                    "Invalid notification payload",
-                    e
-            );
-        }
+        eventPayload.set("payload", result);
 
         OutboxEventEntity outboxEvent = new OutboxEventEntity(
                 UUID.randomUUID().toString(),
@@ -119,5 +184,20 @@ public class PickupCodeResultService {
         processed.setProcessedAt(now);
 
         processedMessageRepository.save(processed);
+    }
+
+    private long nextNotificationPosition(String userId) {
+        // PostgreSQL holds the conflicting counter row lock until this transaction ends.
+        Long position = jdbcTemplate.queryForObject("""
+                INSERT INTO notification_position_counter (user_id, last_position)
+                VALUES (?, 1)
+                ON CONFLICT (user_id) DO UPDATE
+                SET last_position = notification_position_counter.last_position + 1
+                RETURNING last_position
+                """, Long.class, userId);
+        if (position == null) {
+            throw new IllegalStateException("Could not allocate notification position");
+        }
+        return position;
     }
 }

@@ -4,11 +4,19 @@ package com.kafka;
 import com.api.WsConnectionHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 @Component
 public class NotificationConsumer {
+
+    private static final Logger log = LoggerFactory.getLogger(NotificationConsumer.class);
+
+    @Value("${INSTANCE:unknown}")
+    private String instance;
 
     private final WsConnectionHandler wsConnectionHandler;
     private final ObjectMapper objectMapper;
@@ -36,6 +44,10 @@ public class NotificationConsumer {
             );
         }
 
-        wsConnectionHandler.sendToUser(userId, message);
+        String notificationId = event.path("notificationId").asText(null);
+        log.info("notification_received instance={} notificationId={}",
+                instance, notificationId);
+
+        wsConnectionHandler.sendToUser(userId, message, notificationId);
     }
 }

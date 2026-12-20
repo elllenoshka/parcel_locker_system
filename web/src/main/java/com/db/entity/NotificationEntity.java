@@ -14,6 +14,10 @@ import java.time.OffsetDateTime;
                 @UniqueConstraint(
                         name = "notification_user_event_type_unique",
                         columnNames = {"user_id", "event_id", "type"}
+                ),
+                @UniqueConstraint(
+                        name = "notification_user_position_unique",
+                        columnNames = {"user_id", "position"}
                 )
         }
 )
@@ -27,6 +31,9 @@ public class NotificationEntity {
 
     @Column(name = "event_id", nullable = false)
     private String eventId;
+
+    @Column(nullable = false)
+    private Long position;
 
     @Column(nullable = false, length = 100)
     private String type;
@@ -52,6 +59,9 @@ public class NotificationEntity {
 
     public String getEventId() { return eventId; }
     public void setEventId(String eventId) { this.eventId = eventId; }
+
+    public Long getPosition() { return position; }
+    public void setPosition(Long position) { this.position = position; }
 
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }

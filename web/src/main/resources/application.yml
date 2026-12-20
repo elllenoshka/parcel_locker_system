@@ -43,3 +43,6 @@ app:
   notifications:
     topic: ${NOTIFICATIONS_TOPIC:notifications}
     group-id: ${NOTIFICATIONS_GROUP_ID:notifications-default}
+  pickup-results:
+    topic: ${PICKUP_RESULTS_TOPIC:pickup-code-results}
+    group-id: ${PICKUP_RESULTS_GROUP_ID:pickup-code-results-web}

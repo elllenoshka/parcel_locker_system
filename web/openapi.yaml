@@ -997,6 +997,62 @@ paths:
                 status: 403
                 detail: Request rejected by CSRF protection.
                 instance: /v1/auth/login
+  /v1/me/notifications/head:
+    get:
+      tags: [Notifications]
+      summary: Get the latest notification position
+      operationId: getNotificationHead
+      responses:
+        '200':
+          description: Latest position, or "0" for an empty history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationHeadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/me/notifications:
+    get:
+      tags: [Notifications]
+      summary: Read notification history
+      operationId: getNotificationHistory
+      parameters:
+        - name: after
+          in: query
+          description: Exclusive lower position bound.
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+            default: '0'
+        - name: through
+          in: query
+          description: Inclusive upper position bound. Defaults to the current head.
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+        - name: limit
+          in: query
+          description: Maximum number of notifications to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Notifications ordered by ascending position.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPageResponse'
+        '400':
+          description: Invalid position bounds or limit.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /v1/me:
     get:
       tags:
@@ -1116,6 +1172,44 @@ components:
         type: string
       example: req-123456
   schemas:
+    NotificationHeadResponse:
+      type: object
+      required: [position]
+      properties:
+        position:
+          type: string
+          pattern: '^[0-9]+$'
+    NotificationItemResponse:
+      type: object
+      required: [notificationId, position, type, payload, createdAt, readAt]
+      properties:
+        notificationId:
+          type: string
+        position:
+          type: string
+          pattern: '^[0-9]+$'
+        type:
+          type: string
+        payload: {}
+        createdAt:
+          type: string
+          format: date-time
+        readAt:
+          type: [string, 'null']
+          format: date-time
+    NotificationPageResponse:
+      type: object
+      required: [items, nextAfter, hasMore]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationItemResponse'
+        nextAfter:
+          type: string
+          pattern: '^[0-9]+$'
+        hasMore:
+          type: boolean
     LockerListResponse:
       type: object
       required:
