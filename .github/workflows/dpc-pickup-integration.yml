@@ -39,6 +39,7 @@ jobs:
     env:
       DPC_PICKUP_TEST_ENV: isolated
       COMPOSE_PROJECT_NAME: dpc-pickup-ci
+      WEB_INTERNAL_TOKEN: ci-test-token
 
     steps:
       - name: Checkout repository
