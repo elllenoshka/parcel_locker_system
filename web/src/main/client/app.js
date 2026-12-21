@@ -393,6 +393,18 @@ const currentUserLabel = document.querySelector("#current-user");
 let currentUser = null;
 let authBusy = true;
 
+const notificationsSection =
+    document.querySelector("#notifications-section");
+
+const notificationsStatus =
+    document.querySelector("#notifications-status");
+
+const notificationsList =
+    document.querySelector("#notifications-list");
+
+const notificationsReconnectButton =
+    document.querySelector("#notifications-reconnect");
+
 const parcelsSection = document.querySelector("#parcels-section");
 const parcelsMessage = document.querySelector("#parcels-message");
 const parcelsList = document.querySelector("#parcels-list");
@@ -797,12 +809,29 @@ async function loadAllParcels() {
 function updateAuthUI() {
     const loggedIn = currentUser !== null;
 
+    notificationsSection.hidden = !loggedIn;
+
     parcelsSection.hidden = !loggedIn;
 
     if (!loggedIn) {
         clearParcels();
         clearPickupOperation();
-    }
+
+        clearTimeout(notificationsRetryTimer);
+        notificationsRetryTimer = null;
+        notificationsRetryDelay = 1000;
+
+        const socket = notificationsSocket;
+        notificationsSocket = null;
+        socket?.close();
+
+        shownNotificationIds.clear();
+        notificationsHistoryPosition = "0";
+        notificationsList.replaceChildren();
+        notificationsStatus.textContent = "";
+    } else if (!authBusy) {
+    connectNotifications();  }
+
 
     parcelsList.querySelectorAll("[data-pickup-code]")
         .forEach(pickupButton => {
@@ -988,6 +1017,286 @@ logoutButton.addEventListener("click", async () => {
 stopPickupButton.addEventListener("click", () => {
     pickupController?.abort();
 });
+
+async function getNotificationsTicket() {
+    const { data } = await requestJson("/v1/ws-tickets", {
+        method: "POST",
+        headers: {
+            Accept: "application/json, application/problem+json"
+        }
+    });
+
+    if (typeof data?.ticket !== "string" || !data.ticket) {
+        throw new Error("Сервер не повернув квиток.");
+    }
+
+    return data.ticket;
+}
+
+let notificationsSocket = null;
+
+const shownNotificationIds = new Set();
+let notificationsHistoryPosition = "0";
+
+function displayNotification(notification) {
+    if (
+        typeof notification?.notificationId !== "string" ||
+        typeof notification.type !== "string"
+    ) {
+        throw new Error("Некоректний формат сповіщення.");
+    }
+
+    if (shownNotificationIds.has(notification.notificationId)) {
+        return;
+    }
+
+    const item = document.createElement("li");
+
+    item.textContent =
+        notification.type + "\n" +
+        JSON.stringify(notification.payload ?? {}, null, 2);
+
+    notificationsList.prepend(item);
+    shownNotificationIds.add(notification.notificationId);
+}
+
+async function readNotificationHistory(after = "0") {
+    const { data: head } = await requestJson(
+        "/v1/me/notifications/head"
+    );
+
+    const isPosition = value =>
+        typeof value === "string" && /^\d+$/.test(value);
+
+    if (!isPosition(after) || !isPosition(head?.position)) {
+        throw new Error("Некоректна позиція історії.");
+    }
+
+    if (BigInt(head.position) < BigInt(after)) {
+        throw new Error("Межа історії зменшилася.");
+    }
+
+    const items = [];
+    let cursor = after;
+
+    while (BigInt(cursor) < BigInt(head.position)) {
+        const { data: page } = await requestJson(
+            `/v1/me/notifications?after=${cursor}` +
+            `&through=${head.position}&limit=50`
+        );
+
+        if (
+            !Array.isArray(page?.items) ||
+            !isPosition(page.nextAfter) ||
+            typeof page.hasMore !== "boolean"
+        ) {
+            throw new Error("Некоректна сторінка історії.");
+        }
+
+        let lastPosition = BigInt(cursor);
+
+        for (const item of page.items) {
+            if (
+                !isPosition(item.position) ||
+                BigInt(item.position) <= lastPosition ||
+                BigInt(item.position) > BigInt(head.position)
+            ) {
+                throw new Error("Некоректний порядок історії.");
+            }
+
+            lastPosition = BigInt(item.position);
+        }
+
+        if (
+            BigInt(page.nextAfter) !== lastPosition ||
+            (page.hasMore && lastPosition === BigInt(cursor))
+        ) {
+            throw new Error("Історія не просувається.");
+        }
+
+        items.push(...page.items);
+        cursor = page.hasMore ? page.nextAfter : head.position;
+    }
+
+    return { items, position: head.position };
+}
+
+let notificationsRetryTimer = null;
+let notificationsRetryDelay = 1000;
+
+function scheduleNotificationsReconnect(userId) {
+    clearTimeout(notificationsRetryTimer);
+
+    if (currentUser?.id !== userId) {
+        return;
+    }
+
+    const delay = notificationsRetryDelay;
+
+    notificationsRetryDelay = Math.min(delay * 2, 30000);
+
+    notificationsStatus.textContent =
+        `З’єднання втрачено. Повтор через ${delay / 1000} с.`;
+
+    notificationsRetryTimer = setTimeout(() => {
+        notificationsRetryTimer = null;
+
+        if (currentUser?.id === userId) {
+            connectNotifications();
+        }
+    }, delay);
+}
+
+async function connectNotifications() {
+    if (
+        !currentUser ||
+        authBusy ||
+        notificationsReconnectButton.disabled ||
+        notificationsSocket?.readyState === WebSocket.CONNECTING ||
+        notificationsSocket?.readyState === WebSocket.OPEN
+    ) {
+        return;
+    }
+
+    const userId = currentUser.id;
+
+    notificationsReconnectButton.disabled = true;
+    notificationsStatus.textContent = "Підключаємо сповіщення…";
+
+    try {
+        const ticket = await getNotificationsTicket();
+
+        if (currentUser?.id !== userId) {
+            return;
+        }
+
+        const url = new URL("/v1/ws", API_BASE_URL);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        url.searchParams.set("ticket", ticket);
+
+        const previousSocket = notificationsSocket;
+        const socket = new WebSocket(url);
+
+        notificationsSocket = socket;
+        previousSocket?.close();
+
+        let recoveringHistory = true;
+        const bufferedNotifications = [];
+
+        socket.onopen = async () => {
+            if (
+                notificationsSocket !== socket ||
+                currentUser?.id !== userId
+            ) {
+                return;
+            }
+
+            notificationsStatus.textContent = "Завантажуємо історію…";
+
+            try {
+                const history = await readNotificationHistory(
+                    notificationsHistoryPosition
+                );
+
+                if (
+                    notificationsSocket !== socket ||
+                    currentUser?.id !== userId
+                ) {
+                    return;
+                }
+
+                for (const notification of history.items) {
+                    displayNotification(notification);
+                }
+
+                for (const notification of bufferedNotifications) {
+                    displayNotification(notification);
+                }
+
+                notificationsHistoryPosition = history.position;
+                bufferedNotifications.length = 0;
+                recoveringHistory = false;
+
+                clearTimeout(notificationsRetryTimer);
+                notificationsRetryTimer = null;
+                notificationsRetryDelay = 1000;
+
+                notificationsStatus.textContent =
+                    "Сповіщення підключено. Історію відновлено.";
+            } catch (error) {
+                if (notificationsSocket !== socket) return;
+
+                notificationsSocket = null;
+                socket.close();
+
+                notificationsStatus.textContent =
+                    `Не вдалося відновити історію. ${error.message}`;
+
+                if (![401, 403].includes(error.status)) {
+                    scheduleNotificationsReconnect(userId);
+                }
+            }
+        };
+
+        socket.onmessage = (event) => {
+            if (
+                notificationsSocket !== socket ||
+                currentUser?.id !== userId
+            ) {
+                return;
+            }
+
+            try {
+                const notification = JSON.parse(event.data);
+
+                if (recoveringHistory) {
+                    bufferedNotifications.push(notification);
+                } else {
+                    displayNotification(notification);
+                }
+            } catch (error) {
+                notificationsStatus.textContent =
+                    `Не вдалося прочитати сповіщення. ${error.message}`;
+            }
+        };
+
+        socket.onerror = () => {
+            if (notificationsSocket !== socket) return;
+
+            notificationsStatus.textContent =
+                "Помилка підключення сповіщень.";
+        };
+
+        socket.onclose = (event) => {
+            if (notificationsSocket !== socket) return;
+
+            notificationsSocket = null;
+
+            if (event.code === 1008) {
+                notificationsStatus.textContent =
+                    "Доступ до сповіщень припинено. Увійдіть знову.";
+                return;
+            }
+
+            scheduleNotificationsReconnect(userId);
+        };
+    } catch (error) {
+        if (currentUser?.id !== userId) return;
+
+        notificationsStatus.textContent = error.message;
+
+        if (![401, 403].includes(error.status)) {
+            scheduleNotificationsReconnect(userId);
+        }
+    } finally {
+        notificationsReconnectButton.disabled = false;
+    }
+}
+
+notificationsReconnectButton.addEventListener(
+    "click",
+    connectNotifications
+);
 
 loadLockers();
 checkSession();
