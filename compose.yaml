@@ -6,6 +6,7 @@ x-server: &web-server
     SPRING_DATASOURCE_PASSWORD: app
     KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     OUTBOX_TOPIC: parcel-events
+    WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
   depends_on:
     postgres:
       condition: service_healthy
@@ -142,6 +143,8 @@ services:
   dpc:
     build: ./dpc
     environment:
+      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+      DPC_LOCKER_SYNC_ENABLED: "true"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
       SPRING_DATASOURCE_USERNAME: dpc
       SPRING_DATASOURCE_PASSWORD: dpc_local
@@ -150,6 +153,9 @@ services:
       WORKERS: ${WORKERS:-4}
       RESOURCE_MODE: ${RESOURCE_MODE:-locked}
       RESOURCE_RACE_DELAY_MS: ${RESOURCE_RACE_DELAY_MS:-0}
+      WEB_LOCKER_SNAPSHOT_URL: ${WEB_LOCKER_SNAPSHOT_URL:-http://app-a:8080/v1/internal/lockers/snapshot}
+      DPC_LOCKER_SYNC_RETRY_DELAY_MS: "5000"
+      DPC_LOCKER_SYNC_TIMEOUT_MS: "5000"
 
       DPC_PICKUP_ENABLED: "true"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -162,6 +168,8 @@ services:
       - "8000:8000"
 
     depends_on:
+      app-a:
+        condition: service_started
       postgres:
         condition: service_healthy
       kafka:
