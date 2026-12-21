@@ -42,7 +42,6 @@ jobs:
       RAY_FAIL_DROP_ID: ray-failure-test
       RAY_SLOW_CALL_MIN_MS: "3000"
       RAY_SLOW_CALL_MAX_MS: "3000"
-      WEB_INTERNAL_TOKEN: ci-test-token
 
     steps:
       - name: Checkout repository
