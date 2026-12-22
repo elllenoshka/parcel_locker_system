@@ -46,3 +46,9 @@ app:
   pickup-results:
     topic: ${PICKUP_RESULTS_TOPIC:pickup-code-results}
     group-id: ${PICKUP_RESULTS_GROUP_ID:pickup-code-results-web}
+  dpc:
+    base-url: ${DPC_BASE_URL:http://localhost:8000}
+    api-token: ${DPC_API_TOKEN:dev-token}
+  kafka:
+    parcel-events-topic: ${OUTBOX_TOPIC:parcel-events}
+    drop-off-result-group-id: ${DROP_OFF_RESULT_GROUP_ID:drop-off-result-web}

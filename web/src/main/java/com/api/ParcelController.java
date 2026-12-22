@@ -133,6 +133,17 @@ public class ParcelController {
                 .body(response);
     }
 
+    @PostMapping("/{id}/drop-off")
+    public ResponseEntity<Void> dropOffParcel(
+            HttpSession session,
+            @PathVariable String id
+    ) {
+        String senderId = getUserId(session);
+
+        parcelService.dropOffParcel(senderId, id);
+
+        return ResponseEntity.accepted().build();
+    }
 
     private String getUserId(HttpSession session) {
         String userId = (String) session.getAttribute("userId");
