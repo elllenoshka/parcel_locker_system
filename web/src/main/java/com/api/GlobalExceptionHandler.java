@@ -1,6 +1,7 @@
 
 package com.api;
 
+import com.service.RedirectConflictException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(RedirectConflictException.class)
+    public ProblemDetail handleRedirectConflict(RedirectConflictException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                ex.getStatusCode(), ex.getReason());
+        problem.setProperty("code", ex.getCode());
+        return problem;
+    }
 
     @ExceptionHandler(ResponseStatusException.class)
     public ProblemDetail handleResponseStatusException(

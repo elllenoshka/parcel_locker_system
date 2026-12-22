@@ -2,6 +2,7 @@
 package com.api;
 
 import com.api.dto.*;
+import com.service.ParcelRedirectService;
 import com.service.ParcelService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -18,10 +19,13 @@ import org.springframework.web.server.ResponseStatusException;
 public class ParcelController {
 
     private final ParcelService parcelService;
+    private final ParcelRedirectService parcelRedirectService;
 
 
-    public ParcelController(ParcelService parcelService) {
+    public ParcelController(ParcelService parcelService,
+                            ParcelRedirectService parcelRedirectService) {
         this.parcelService = parcelService;
+        this.parcelRedirectService = parcelRedirectService;
     }
 
     @PostMapping
@@ -144,6 +148,57 @@ public class ParcelController {
 
         return ResponseEntity.accepted().build();
     }
+
+
+    @PostMapping("/{id}/redirect")
+    public ResponseEntity<ParcelItemResponse> redirectParcel(
+            HttpSession session,
+            @PathVariable String id,
+            @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody RedirectParcelRequest request
+    ) {
+        String senderId = getUserId(session);
+
+        if (ifMatch == null || ifMatch.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_REQUIRED,
+                    "If-Match header is required."
+            );
+        }
+
+        if (!ifMatch.matches("\"[0-9]+\"")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "If-Match must contain a quoted version number."
+            );
+        }
+
+        long expectedVersion;
+        try {
+            expectedVersion = Long.parseLong(
+                    ifMatch.substring(1, ifMatch.length() - 1)
+            );
+        } catch (NumberFormatException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "If-Match version is invalid."
+            );
+        }
+
+        ParcelWithVersion result = parcelRedirectService.redirect(
+                senderId,
+                id,
+                request.targetLockerId(),
+                idempotencyKey,
+                expectedVersion
+        );
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.ETAG, "\"" + result.version() + "\"")
+                .body(result.response());
+    }
+
 
     private String getUserId(HttpSession session) {
         String userId = (String) session.getAttribute("userId");
