@@ -20,7 +20,6 @@ on:
       - 'dpc/src/**'
       - 'dpc/Dockerfile'
       - 'dpc/pom.xml'
-      - 'compose.yaml'
       - '.github/workflows/dpc-ray-check.yml'
   workflow_dispatch:
 
@@ -42,18 +41,26 @@ jobs:
       RAY_FAIL_DROP_ID: ray-failure-test
       RAY_SLOW_CALL_MIN_MS: "3000"
       RAY_SLOW_CALL_MAX_MS: "3000"
+      COMPOSE_FILE: compose.yaml:dpc/compose.ray.yaml:.dpc-ray-ci.compose.yaml
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Docker Compose
+      - name: Prepare isolated Ray configuration
         run: |
-          docker compose -f compose.yaml -f dpc/compose.ray.yaml config --quiet
+          cat > .dpc-ray-ci.compose.yaml <<'EOF'
+          services:
+            dpc:
+              environment:
+                DPC_LOCKER_SYNC_ENABLED: "false"
+          EOF
+
+          docker compose config --quiet
 
       - name: Start Ray cluster and DPC API
         run: |
-          docker compose -f compose.yaml -f dpc/compose.ray.yaml up -d --build \
+          docker compose up -d --build \
             postgres ray-head ray-worker-1 ray-worker-2 dpc
 
       - name: Wait for DPC API and two Ray workers
@@ -67,6 +74,15 @@ jobs:
             sleep 2
           done
           exit 1
+
+      - name: Seed locker-check in the CI database
+        run: |
+          docker compose exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO locker_cells (locker_id, size, total, used)
+          VALUES ('locker-check', 'M', 100000, 0)
+          ON CONFLICT (locker_id, size) DO NOTHING;
+          SQL
 
       - name: O3.1 and O3.4 - submit task with worker failure
         run: |
@@ -104,7 +120,7 @@ jobs:
 
       - name: O3.3 - verify exactly one committed effect
         run: |
-          count=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+          count=$(docker compose \
             exec -T -e PGPASSWORD=dpc_local postgres \
             psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
             "SELECT count(*) FROM drop_off_effects WHERE drop_id='ray-failure-test' AND decision='done';")
@@ -164,7 +180,7 @@ jobs:
               }" > /dev/null
           done
 
-          queued=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+          queued=$(docker compose \
             exec -T -e PGPASSWORD=dpc_local postgres \
             psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
             "SELECT count(*) FROM drop_offs WHERE drop_id LIKE 'ray-load-%' AND state='queued';")
@@ -208,7 +224,7 @@ jobs:
               .used == 9 and .done == 9)
           ' final-resource.json
 
-          count=$(docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+          count=$(docker compose \
             exec -T -e PGPASSWORD=dpc_local postgres \
             psql -U dpc -d dpc -v ON_ERROR_STOP=1 -tAc \
             "SELECT count(*) FROM drop_off_effects WHERE decision='done';")
@@ -218,12 +234,12 @@ jobs:
 
       - name: Verify worker failure and retry evidence
         run: |
-          docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+          docker compose \
             logs --no-color ray-head ray-worker-1 ray-worker-2 dpc \
             > ray-cluster.log
 
           for worker in ray-worker-1 ray-worker-2; do
-            docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+            docker compose \
               exec -T "$worker" sh -c \
               'grep -h "RAY_FAILURE_AFTER_EFFECT_BEFORE_ACK" /tmp/ray/session_latest/logs/worker-*.out || true'
           done | tee ray-worker-failure.log
@@ -268,7 +284,7 @@ jobs:
       - name: Collect cluster logs
         if: always()
         run: |
-          docker compose -f compose.yaml -f dpc/compose.ray.yaml \
+          docker compose \
             logs --no-color > ray-cluster.log || true
 
       - name: Upload experiment results
@@ -286,4 +302,4 @@ jobs:
       - name: Stop Ray cluster
         if: always()
         run: |
-          docker compose -f compose.yaml -f dpc/compose.ray.yaml down -v
+          docker compose down -v
