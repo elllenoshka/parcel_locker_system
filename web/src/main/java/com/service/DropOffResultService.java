@@ -1,5 +1,6 @@
 package com.service;
 
+import com.api.dto.DropOffResultType;
 import com.db.entity.ParcelEntity;
 import com.db.entity.CellEntity;
 import com.db.repository.ParcelRepository;
@@ -34,25 +35,35 @@ public class DropOffResultService {
     @Transactional
     public void process(
             String eventId,
+            DropOffResultType resultType,
             String dropId,
             String parcelId,
             String lockerId,
-            String cellSize
+            String cellSize,
+            String reasonCode
     ) {
         if (isBlank(eventId)
+                || resultType == null
                 || isBlank(dropId)
                 || isBlank(parcelId)
                 || isBlank(lockerId)
-                || isBlank(cellSize)) {
+                || isBlank(cellSize)
+                || (resultType.isFailure() && isBlank(reasonCode))) {
             throw new IllegalArgumentException(
-                    "Drop-off completion event has missing required fields"
+                    "Drop-off result event has missing required fields"
             );
         }
 
-        int inserted = processedMessageRepository.markProcessed(
+        int inserted = processedMessageRepository.recordDropOffResult(
                 HANDLER,
                 eventId,
-                OffsetDateTime.now(ZoneOffset.UTC)
+                OffsetDateTime.now(ZoneOffset.UTC),
+                resultType.eventType(),
+                dropId,
+                parcelId,
+                lockerId,
+                cellSize,
+                resultType.isFailure() ? reasonCode : null
         );
 
         if (inserted == 0) {
@@ -80,6 +91,10 @@ public class DropOffResultService {
 
         if ("dropped".equals(parcel.getStatus())
                 && "occupied".equals(cell.getStatus())) {
+            if (resultType.isFailure()) {
+                processedMessageRepository.setDisposition(
+                        HANDLER, eventId, "conflict");
+            }
             return;
         }
 
@@ -95,6 +110,10 @@ public class DropOffResultService {
             );
         }
 
+        if (resultType.isFailure()) {
+            return;
+        }
+
         parcel.setStatus("dropped");
         parcel.setVersion(parcel.getVersion() + 1);
 
@@ -103,6 +122,7 @@ public class DropOffResultService {
 
         parcelRepository.save(parcel);
         cellRepository.save(cell);
+        processedMessageRepository.setDisposition(HANDLER, eventId, "applied");
     }
 
     private boolean isBlank(String value) {

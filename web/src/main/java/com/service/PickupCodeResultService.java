@@ -12,6 +12,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +26,11 @@ import java.util.UUID;
 public class PickupCodeResultService {
 
     private static final String HANDLER = "pickup-code-issue";
+
+    private final O44Failpoint o44Failpoint;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private final OperationRepository operationRepository;
     private final ProcessedMessageRepository processedMessageRepository;
@@ -38,7 +45,8 @@ public class PickupCodeResultService {
             NotificationRepository notificationRepository,
             OutboxEventRepository outboxEventRepository,
             ObjectMapper objectMapper,
-            JdbcTemplate jdbcTemplate
+            JdbcTemplate jdbcTemplate,
+            O44Failpoint o44Failpoint
     ) {
         this.operationRepository = operationRepository;
         this.processedMessageRepository = processedMessageRepository;
@@ -46,6 +54,7 @@ public class PickupCodeResultService {
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.o44Failpoint = o44Failpoint;
     }
 
     @Transactional
@@ -184,10 +193,12 @@ public class PickupCodeResultService {
         processed.setProcessedAt(now);
 
         processedMessageRepository.save(processed);
+        entityManager.flush();
+
+        o44Failpoint.afterExternalBeforeCommit(operationId);
     }
 
     private long nextNotificationPosition(String userId) {
-        // PostgreSQL holds the conflicting counter row lock until this transaction ends.
         Long position = jdbcTemplate.queryForObject("""
                 INSERT INTO notification_position_counter (user_id, last_position)
                 VALUES (?, 1)
