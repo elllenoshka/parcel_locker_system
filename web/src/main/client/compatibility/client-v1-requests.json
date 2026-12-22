@@ -1,0 +1,40 @@
+{
+  "clientVersion": "16cef86",
+  "requests": [
+    {
+      "name": "Список доступних користувачу посилок",
+      "method": "GET",
+      "path": "/v1/parcels?limit=20",
+      "expectedStatus": 200,
+      "responseContract": "parcel-list-v1"
+    },
+    {
+      "name": "Дані поточного користувача",
+      "method": "GET",
+      "path": "/v1/me",
+      "expectedStatus": 200,
+      "responseContract": "current-user-v1"
+    },
+    {
+      "name": "Список поштоматів",
+      "method": "GET",
+      "path": "/v1/lockers",
+      "expectedStatus": 200,
+      "responseContract": "locker-list-v1"
+    },
+    {
+      "name": "Межа історії сповіщень",
+      "method": "GET",
+      "path": "/v1/me/notifications/head",
+      "expectedStatus": 200,
+      "responseContract": "notification-head-v1"
+    },
+    {
+      "name": "Історія сповіщень",
+      "method": "GET",
+      "path": "/v1/me/notifications?after=0&limit=50",
+      "expectedStatus": 200,
+      "responseContract": "notification-list-v1"
+    }
+  ]
+}
