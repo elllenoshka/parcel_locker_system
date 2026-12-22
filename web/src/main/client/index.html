@@ -155,6 +155,36 @@
                 Зупинити очікування
             </button>
         </section>
+
+        <section id="redirect-section"
+                 class="result"
+                 aria-labelledby="redirect-heading"
+                 hidden>
+            <h2 id="redirect-heading">Переадресація посилки</h2>
+
+            <p id="redirect-parcel-info"></p>
+
+            <form id="redirect-form">
+                <div class="field">
+                    <label for="redirect-locker">Новий поштомат</label>
+                    <select id="redirect-locker" required>
+                        <option value="">Оберіть поштомат</option>
+                    </select>
+                </div>
+
+                <p>Переадресація безкоштовна.</p>
+
+                <button id="redirect-submit" type="submit">
+                    Переадресувати
+                </button>
+
+                <button id="redirect-close" type="button">
+                    Закрити форму
+                </button>
+            </form>
+
+            <p id="redirect-message" role="status"></p>
+        </section>
     </div>
 
     <section id="notifications-section"

@@ -75,6 +75,7 @@ async function requestJson(path, options = {}) {
         status: response.status,
         data,
         location: response.headers.get("Location"),
+        etag: response.headers.get("ETag"),
         retryAfterMs: parseRetryAfter(
             response.headers.get("Retry-After")
         )
@@ -405,6 +406,33 @@ const notificationsList =
 const notificationsReconnectButton =
     document.querySelector("#notifications-reconnect");
 
+const redirectSection =
+    document.querySelector("#redirect-section");
+
+const redirectForm =
+    document.querySelector("#redirect-form");
+
+const redirectParcelInfo =
+    document.querySelector("#redirect-parcel-info");
+
+const redirectLockerSelect =
+    document.querySelector("#redirect-locker");
+
+const redirectSubmitButton =
+    document.querySelector("#redirect-submit");
+
+const redirectCloseButton =
+    document.querySelector("#redirect-close");
+
+const redirectMessage =
+    document.querySelector("#redirect-message");
+
+let redirectContext = null;
+let redirectLoadController = null;
+
+const redirectAttempts = new Map();
+let redirectSubmitting = false;
+
 const parcelsSection = document.querySelector("#parcels-section");
 const parcelsMessage = document.querySelector("#parcels-message");
 const parcelsList = document.querySelector("#parcels-list");
@@ -664,6 +692,26 @@ function renderParcels(items) {
             `Телефон отримувача: ${parcel.recipientPhone || "не вказано"}\n` +
             `Статус: ${statusLabels[parcel.status] ?? parcel.status}`;
 
+        const expiresAt = Date.parse(parcel.expiresAt);
+
+        if (
+            parcel.status === "held" &&
+            Number.isFinite(expiresAt) &&
+            expiresAt > Date.now()
+        ) {
+            const redirectButton = document.createElement("button");
+
+            redirectButton.type = "button";
+            redirectButton.dataset.redirectParcel = parcel.id;
+            redirectButton.textContent = "Переадресувати";
+
+            redirectButton.addEventListener("click", () => {
+                openRedirectForm(parcel.id);
+            });
+
+            item.append(redirectButton);
+        }
+
         if (
             parcel.status === "dropped" &&
             typeof currentUser?.phone === "string" &&
@@ -816,6 +864,7 @@ function updateAuthUI() {
     if (!loggedIn) {
         clearParcels();
         clearPickupOperation();
+        closeRedirectForm();
 
         clearTimeout(notificationsRetryTimer);
         notificationsRetryTimer = null;
@@ -833,11 +882,17 @@ function updateAuthUI() {
     connectNotifications();  }
 
 
-    parcelsList.querySelectorAll("[data-pickup-code]")
-        .forEach(pickupButton => {
-            pickupButton.disabled =
+    parcelsList.querySelectorAll("[data-redirect-parcel]")
+        .forEach(redirectButton => {
+            redirectButton.disabled =
                 authBusy || submitting || parcelsLoading ||
-                pickupController !== null;
+                redirectSubmitting;
+        });
+
+    parcelsList.querySelectorAll("[data-redirect-parcel]")
+        .forEach(redirectButton => {
+            redirectButton.disabled =
+                authBusy || submitting || parcelsLoading;
         });
 
     loginSection.hidden = loggedIn;
@@ -1297,6 +1352,398 @@ notificationsReconnectButton.addEventListener(
     "click",
     connectNotifications
 );
+
+function fillRedirectLockers(currentLockerId) {
+    redirectLockerSelect.replaceChildren(
+        new Option("Оберіть новий поштомат", "")
+    );
+
+    for (const locker of lockers) {
+        if (locker.id !== currentLockerId) {
+            redirectLockerSelect.add(
+                new Option(locker.address, locker.id)
+            );
+        }
+    }
+
+    const hasOptions = redirectLockerSelect.options.length > 1;
+
+    redirectLockerSelect.disabled = !hasOptions;
+    redirectSubmitButton.disabled = !hasOptions;
+
+    redirectMessage.textContent = hasOptions
+        ? ""
+        : "Інших поштоматів для переадресації немає.";
+}
+
+function getRedirectAttempt(context, targetLockerId) {
+    const attemptId = JSON.stringify([
+        context.userId,
+        context.parcelId
+    ]);
+
+    const saved = redirectAttempts.get(attemptId);
+
+    if (saved) {
+        if (saved.targetLockerId !== targetLockerId) {
+            throw new Error(
+                "Спочатку перевірте результат попередньої переадресації."
+            );
+        }
+
+        return saved;
+    }
+
+    const attempt = {
+        attemptId,
+        parcelId: context.parcelId,
+        userId: context.userId,
+        targetLockerId,
+        etag: context.etag,
+        key: crypto.randomUUID(),
+        body: JSON.stringify({ targetLockerId })
+    };
+
+    redirectAttempts.set(attemptId, attempt);
+
+    return attempt;
+}
+
+async function sendRedirectAttempt(attempt, signal) {
+    return requestJson(
+        `/v1/parcels/${encodeURIComponent(attempt.parcelId)}/redirect`,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json, application/problem+json",
+                "If-Match": attempt.etag,
+                "Idempotency-Key": attempt.key
+            },
+            body: attempt.body,
+            signal
+        }
+    );
+}
+
+async function submitRedirect(event) {
+    event.preventDefault();
+
+    if (redirectSubmitting || authBusy || submitting) {
+        return;
+    }
+
+    const context = redirectContext;
+
+    if (!currentUser || context?.userId !== currentUser.id) {
+        redirectMessage.textContent =
+            "Відкрийте форму переадресації знову.";
+        return;
+    }
+
+    if (!redirectForm.reportValidity()) {
+        return;
+    }
+
+    let attempt;
+
+    try {
+        attempt = getRedirectAttempt(
+            context,
+            redirectLockerSelect.value
+        );
+    } catch (error) {
+        redirectMessage.textContent = error.message;
+        return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    redirectSubmitting = true;
+    redirectLockerSelect.disabled = true;
+    redirectSubmitButton.disabled = true;
+    redirectCloseButton.disabled = true;
+    redirectMessage.textContent = "Виконуємо переадресацію…";
+    updateAuthUI();
+
+    try {
+        const response = await sendRedirectAttempt(
+            attempt,
+            controller.signal
+        );
+
+        if (
+            redirectContext !== context ||
+            currentUser?.id !== attempt.userId
+        ) {
+            return;
+        }
+
+        if (
+            response.status !== 200 ||
+            response.data?.id !== attempt.parcelId ||
+            response.data.lockerId !== attempt.targetLockerId ||
+            typeof response.etag !== "string" ||
+            !response.etag.trim()
+        ) {
+            throw new Error("Неочікувана відповідь переадресації.");
+        }
+
+        redirectAttempts.delete(attempt.attemptId);
+        redirectContext = null;
+
+        const locker = lockers.find(
+            item => item.id === attempt.targetLockerId
+        );
+
+        redirectParcelInfo.textContent =
+            `Посилка: ${attempt.parcelId}`;
+
+        redirectMessage.textContent =
+            "Посилку переадресовано. Новий поштомат: " +
+            (locker?.address ?? attempt.targetLockerId);
+
+        clearParcels();
+        await loadAllParcels();
+    } catch (error) {
+        if (
+            redirectContext !== context ||
+            currentUser?.id !== attempt.userId
+        ) {
+            return;
+        }
+
+        const noAvailableCell =
+            error.status === 409 &&
+            error.problem?.code === "NO_AVAILABLE_CELL";
+
+        const requestInProgress =
+            error.status === 409 &&
+            error.problem?.code === "IDEMPOTENCY_IN_PROGRESS";
+
+        const confirmedRejection =
+            [400, 401, 403, 404, 412, 422, 428]
+                .includes(error.status);
+
+        if (noAvailableCell) {
+            redirectAttempts.delete(attempt.attemptId);
+
+            redirectLockerSelect.value = "";
+            redirectLockerSelect.disabled = false;
+
+            redirectMessage.textContent =
+                "У вибраному поштоматі немає відповідної вільної комірки. " +
+                "Оберіть інший поштомат.";
+        } else if (confirmedRejection) {
+            redirectAttempts.delete(attempt.attemptId);
+            redirectContext = null;
+
+            const messages = {
+                401: "Сесія завершилася. Увійдіть знову.",
+                403: "Переадресація доступна лише відправнику посилки.",
+                412: "Посилку вже змінено. Відкрийте форму знову.",
+                428: "Сервер вимагає актуальну версію посилки."
+            };
+
+            redirectMessage.textContent =
+                messages[error.status] ?? error.message;
+
+            if (error.status === 401) {
+                currentUser = null;
+                currentAttempt = null;
+                loginMessage.textContent = messages[401];
+            }
+        } else if (requestInProgress) {
+            redirectMessage.textContent =
+                "Попередній запит ще обробляється. " +
+                "Повторіть перевірку тією самою кнопкою.";
+        } else {
+            redirectMessage.textContent =
+                "Результат переадресації не підтверджено. " +
+                "Повторіть той самий запит. " +
+                error.message;
+        }
+    } finally {
+        clearTimeout(timer);
+        redirectSubmitting = false;
+        redirectCloseButton.disabled = false;
+
+        if (
+            redirectContext === context &&
+            currentUser?.id === attempt.userId
+        ) {
+            const hasPendingAttempt =
+                redirectAttempts.has(attempt.attemptId);
+
+            redirectLockerSelect.disabled = hasPendingAttempt;
+            redirectSubmitButton.disabled = false;
+
+            redirectSubmitButton.textContent = hasPendingAttempt
+                ? "Повторити той самий запит"
+                : "Переадресувати";
+        }
+
+        updateAuthUI();
+    }
+}
+
+async function openRedirectForm(parcelId) {
+    if (!currentUser || authBusy || submitting || redirectSubmitting) {
+        return;
+    }
+
+    closeRedirectForm();
+
+    const userId = currentUser.id;
+
+    const attemptId = JSON.stringify([userId, parcelId]);
+    const saved = redirectAttempts.get(attemptId);
+
+    if (saved) {
+        redirectContext = {
+            parcelId,
+            userId,
+            etag: saved.etag
+        };
+
+        redirectSection.hidden = false;
+        redirectParcelInfo.textContent = `Посилка: ${parcelId}`;
+
+        fillRedirectLockers("");
+
+        const hasTarget = [...redirectLockerSelect.options].some(
+            option => option.value === saved.targetLockerId
+        );
+
+        if (!hasTarget) {
+            redirectLockerSelect.add(
+                new Option(saved.targetLockerId, saved.targetLockerId)
+            );
+        }
+
+        redirectLockerSelect.value = saved.targetLockerId;
+        redirectLockerSelect.disabled = true;
+
+        redirectSubmitButton.disabled = false;
+        redirectSubmitButton.textContent = "Повторити той самий запит";
+
+        redirectMessage.textContent =
+            "Результат попередньої спроби не підтверджено. " +
+            "Повтор використає той самий поштомат, ключ і версію посилки.";
+
+        return;
+    }
+
+    const controller = new AbortController();
+    redirectLoadController = controller;
+
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    redirectSection.hidden = false;
+    redirectMessage.textContent = "Завантажуємо дані посилки…";
+
+    try {
+        const { data, etag } = await requestJson(
+            `/v1/parcels/${encodeURIComponent(parcelId)}`,
+            { signal: controller.signal }
+        );
+
+        if (
+            redirectLoadController !== controller ||
+            currentUser?.id !== userId
+        ) {
+            return;
+        }
+
+        if (
+            data?.id !== parcelId ||
+            typeof data.lockerId !== "string"
+        ) {
+            throw new Error("Некоректні дані посилки.");
+        }
+
+        if (data.status !== "held") {
+            throw new Error(
+                "Переадресація доступна лише до закладання посилки."
+            );
+        }
+
+        const expiresAt = Date.parse(data.expiresAt);
+
+        if (!Number.isFinite(expiresAt)) {
+            throw new Error("Некоректний строк бронювання.");
+        }
+
+        if (expiresAt <= Date.now()) {
+            throw new Error("Строк бронювання вже завершився.");
+        }
+
+        if (typeof etag !== "string" || !etag.trim()) {
+            throw new Error("Сервер не повернув ETag посилки.");
+        }
+
+        redirectContext = {
+            parcelId,
+            etag,
+            userId
+        };
+
+        redirectParcelInfo.textContent =
+            `Посилка: ${parcelId}\n` +
+            `Поточний поштомат: ${data.lockerId}`;
+
+        fillRedirectLockers(data.lockerId);
+    } catch (error) {
+        if (redirectLoadController !== controller) {
+            return;
+        }
+
+        redirectMessage.textContent =
+            error.name === "AbortError"
+                ? "Час завантаження вичерпано. Відкрийте форму знову."
+                : error.message;
+    } finally {
+        clearTimeout(timer);
+
+        if (redirectLoadController === controller) {
+            redirectLoadController = null;
+        }
+    }
+}
+
+function closeRedirectForm() {
+    if (
+        redirectSubmitting &&
+        currentUser?.id === redirectContext?.userId
+    ) {
+        return;
+    }
+
+    redirectLoadController?.abort();
+    redirectLoadController = null;
+    redirectContext = null;
+
+    redirectSection.hidden = true;
+    redirectForm.reset();
+
+    redirectParcelInfo.textContent = "";
+    redirectMessage.textContent = "";
+
+    redirectLockerSelect.replaceChildren(
+        new Option("Оберіть новий поштомат", "")
+    );
+
+    redirectLockerSelect.disabled = true;
+    redirectSubmitButton.disabled = true;
+
+    redirectSubmitButton.textContent = "Переадресувати";
+    redirectCloseButton.disabled = false;
+}
+
+redirectCloseButton.addEventListener("click", closeRedirectForm);
+
+redirectForm.addEventListener("submit", submitRedirect);
 
 loadLockers();
 checkSession();
