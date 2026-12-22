@@ -2,6 +2,7 @@
 package com.service;
 
 import com.api.dto.*;
+import com.db.entity.ParcelEntity;
 import com.db.projection.ParcelListRow;
 import com.db.repository.ParcelRepository;
 import org.springframework.http.HttpStatus;
@@ -12,10 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
+import java.time.Instant;
+import java.util.*;
 
 @Service
 public class ParcelService {
@@ -23,15 +22,18 @@ public class ParcelService {
     private final ParcelRepository parcelRepository;
     private final ParcelCursorCodec parcelCursorCodec;
     private final ParcelCreationService parcelCreationService;
+    private final DropOffClient dropOffClient;
 
     public ParcelService(
             ParcelRepository parcelRepository,
             ParcelCursorCodec parcelCursorCodec,
-            ParcelCreationService parcelCreationService
+            ParcelCreationService parcelCreationService,
+            DropOffClient dropOffClient
     ) {
         this.parcelRepository = parcelRepository;
         this.parcelCursorCodec = parcelCursorCodec;
         this.parcelCreationService = parcelCreationService;
+        this.dropOffClient = dropOffClient;
     }
 
     public CreateParcelResponse createParcel(
@@ -211,6 +213,48 @@ public class ParcelService {
         return ((Number) result.get("version")).longValue();
     }
 
+    @Transactional(readOnly = true)
+    public void dropOffParcel(String senderId, String parcelId) {
+
+        ParcelListRow parcel = parcelRepository
+                .findParcelForDropOff(parcelId, senderId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Parcel not found."
+                ));
+
+        if (!"held".equals(parcel.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Parcel must be in held status."
+            );
+        }
+
+        if (!parcel.getExpiresAt().isAfter(Instant.now())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Parcel reservation has expired."
+            );
+        }
+
+        String dropId = UUID.randomUUID().toString();
+
+        DropOffRequest request = new DropOffRequest(
+                dropId,
+                parcel.getId(),
+                parcel.getLockerId(),
+                parcel.getSize()
+        );
+
+        DropOffResult result = dropOffClient.submit(request);
+
+        if (result == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "DPC returned an empty response."
+            );
+        }
+    }
 
     private String calculateRequestHash(CreateParcelRequest request) {
         String canonicalRequest = String.join(

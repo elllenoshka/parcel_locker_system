@@ -717,6 +717,80 @@ paths:
                     status: 428
                     detail: If-Match header is required.
                     instance: /v1/parcels/parcel-001
+  /v1/parcels/{id}/drop-off:
+    post:
+      tags:
+        - Parcels
+      summary: Initiate parcel drop-off
+      description: >
+        Initiates the drop-off process for a parcel.
+        Only the authenticated sender can initiate drop-off.
+        The parcel must have held status and an active reservation.
+        The Web Backend sends a drop-off request to DPC.
+        The endpoint returns 202 Accepted when the request is accepted.
+        The final parcel and cell state is updated after processing
+        the corresponding DPC result event.
+      operationId: dropOffParcel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Parcel identifier.
+          schema:
+            type: string
+          example: parcel-001
+      responses:
+        '202':
+          description: Drop-off request accepted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Parcel not found or inaccessible to the authenticated sender.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank
+                title: Not Found
+                status: 404
+                detail: Parcel not found.
+                instance: /v1/parcels/parcel-001/drop-off
+        '409':
+          description: Parcel is not in held status or its reservation has expired.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                invalidStatus:
+                  summary: Parcel is not held
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: Parcel must be in held status.
+                    instance: /v1/parcels/parcel-001/drop-off
+                expiredReservation:
+                  summary: Reservation has expired
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: Parcel reservation has expired.
+                    instance: /v1/parcels/parcel-001/drop-off
+        '502':
+          description: DPC returned an empty response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
   /v1/parcels/{id}/pickup-codes:
     post:
