@@ -39,26 +39,50 @@ jobs:
     env:
       DPC_PICKUP_TEST_ENV: isolated
       COMPOSE_PROJECT_NAME: dpc-pickup-ci
+      COMPOSE_FILE: compose.yaml:dpc/compose.pickup.yaml:.dpc-pickup-ci.compose.yaml
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate configuration
+      - name: Prepare isolated pickup configuration
         run: |
-          docker compose \
-            -f compose.yaml \
-            -f dpc/compose.pickup.yaml \
-            config --quiet
+          cat > .dpc-pickup-ci.compose.yaml <<'EOF'
+          services:
+            dpc:
+              environment:
+                DPC_LOCKER_SYNC_ENABLED: "false"
+          EOF
 
+          docker compose config --quiet
           bash -n tools/check-pickup-integration.sh
 
       - name: Start PostgreSQL, Kafka and DPC
+        run: docker compose up -d --build dpc
+
+      - name: Seed locker-check after DPC starts
         run: |
-          docker compose \
-            -f compose.yaml \
-            -f dpc/compose.pickup.yaml \
-            up -d --build dpc
+          ready=false
+          for attempt in $(seq 1 90); do
+            if curl -fsS --max-time 5 http://localhost:8000/health 2>/dev/null \
+              | jq -e '.status == "ok"' >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != true ]]; then
+            echo "DPC did not become ready" >&2
+            exit 1
+          fi
+
+          docker compose exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO locker_cells (locker_id, size, total, used)
+          VALUES ('locker-check', 'M', 100000, 0)
+          ON CONFLICT (locker_id, size) DO NOTHING;
+          SQL
 
       - name: Run pickup integration tests
         shell: bash
@@ -87,10 +111,7 @@ jobs:
         run: |
           mkdir -p pickup-integration-results
 
-          docker compose \
-            -f compose.yaml \
-            -f dpc/compose.pickup.yaml \
-            logs --no-color --tail=300 \
+          docker compose logs --no-color --tail=300 \
             > pickup-integration-results/compose.log 2>&1 || true
 
       - name: Upload test results
@@ -103,8 +124,4 @@ jobs:
 
       - name: Stop test environment
         if: always()
-        run: |
-          docker compose \
-            -f compose.yaml \
-            -f dpc/compose.pickup.yaml \
-            down -v --remove-orphans
+        run: docker compose down -v --remove-orphans
