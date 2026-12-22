@@ -2,7 +2,9 @@ package com.db.repository;
 
 import com.db.entity.CellEntity;
 import com.db.projection.LockerFreeCells;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -69,4 +71,11 @@ public interface CellRepository extends JpaRepository<CellEntity, String> {
       AND status = 'free'
     """, nativeQuery = true)
     int takeOutOfService(@Param("cellId") String cellId);
+
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM CellEntity c WHERE c.id = :cellId")
+    Optional<CellEntity> findByIdForUpdate(
+            @Param("cellId") String cellId
+    );
 }

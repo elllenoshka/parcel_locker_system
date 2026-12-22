@@ -2,7 +2,9 @@ package com.db.repository;
 
 import com.db.entity.ParcelEntity;
 import com.db.projection.ParcelListRow;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -174,4 +176,37 @@ public interface ParcelRepository extends JpaRepository<ParcelEntity, String> {
             @Param("parcelId") String parcelId,
             @Param("userId") String userId
     );
+
+
+    @Query(value = """
+        SELECT
+            p.id AS "id",
+            c.locker_id AS "lockerId",
+            p.cell_id AS "cellId",
+            p.recipient_phone AS "recipientPhone",
+            p.weight_g AS "weightG",
+            c.size AS "size",
+            p.status AS "status",
+            p.version AS "version",
+            p.created_at AS "createdAt",
+            p.expires_at AS "expiresAt"
+        FROM parcel p
+        JOIN cell c ON c.id = p.cell_id
+        WHERE p.id = :parcelId
+          AND p.sender_id = :senderId
+          AND c.status = 'reserved'
+        """, nativeQuery = true)
+    Optional<ParcelListRow> findParcelForDropOff(
+            @Param("parcelId") String parcelId,
+            @Param("senderId") String senderId
+    );
+
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM ParcelEntity p WHERE p.id = :parcelId")
+    Optional<ParcelEntity> findByIdForUpdate(
+            @Param("parcelId") String parcelId
+    );
+
+
 }
