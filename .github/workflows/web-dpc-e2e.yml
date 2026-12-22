@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/dpc-web-e2e-olena
+      - feature/dpc-dropoff-events-olena
     paths:
       - 'web/**'
       - 'dpc/**'
@@ -36,6 +37,7 @@ jobs:
       COMPOSE_PROJECT_NAME: web-dpc-e2e-ci
       COMPOSE_FILE: compose.yaml:.web-dpc-e2e.compose.yaml
       WEB_DPC_E2E_TEST_ENV: isolated
+      WEB_INTERNAL_TOKEN: ci-dropoff-test-token
       APP_A_PORT: 8001
 
     steps:
@@ -70,6 +72,132 @@ jobs:
 
           python3 -u tools/check-web-dpc-e2e.py \
             | tee web-dpc-e2e-results/integration.txt
+
+      - name: Check drop-off events in Kafka
+        run: |
+          set -o pipefail
+          python3 -u - <<'PY' | tee web-dpc-e2e-results/drop-off-events.txt
+          import json
+          import runpy
+
+          helpers = runpy.run_path("tools/check-web-dpc-e2e.py")
+          compose = helpers["compose"]
+          dpc_request = helpers["dpc_request"]
+          require = helpers["require"]
+          sql = helpers["sql"]
+          wait_for = helpers["wait_for"]
+
+          # The preceding end-to-end check creates the successful drop-off.
+          # Use a zero-capacity locker for rejection and a fixture for technical failure.
+          sql("dpc", """
+              BEGIN;
+
+              INSERT INTO locker_cells (locker_id, size, total, used)
+              VALUES ('e2e-drop-events-full', 'M', 0, 0);
+
+              INSERT INTO drop_offs (drop_id, parcel_id, locker_id, size, state)
+              VALUES ('e2e-drop-failed', 'e2e-parcel-failed', 'locker-0002', 'M', 'queued');
+
+              UPDATE drop_offs
+              SET state = 'failed', reason = 'CI fixture'
+              WHERE drop_id = 'e2e-drop-failed';
+
+              COMMIT;
+          """)
+
+          rejected_request = {
+              "drop_id": "e2e-drop-rejected",
+              "parcel_id": "e2e-parcel-rejected",
+              "locker_id": "e2e-drop-events-full",
+              "size": "M",
+          }
+
+          for _ in range(2):
+              dpc_request(
+                  "/v1/drop-offs",
+                  method="POST",
+                  body=rejected_request,
+                  expected=202,
+              )
+
+          expected = {
+              "e2e-drop-ok": (
+                  "completed", "e2e-pickup-ok", "locker-0002", None,
+              ),
+              "e2e-drop-rejected": (
+                  "rejected", "e2e-parcel-rejected", "e2e-drop-events-full", "NO_FREE_CELLS",
+              ),
+              "e2e-drop-failed": (
+                  "failed", "e2e-parcel-failed", "locker-0002", "INTERNAL_ERROR",
+              ),
+          }
+
+          def published_ids():
+              rows = json.loads(sql("dpc", """
+                  SELECT COALESCE(jsonb_object_agg(drop_id, event_id), '{}'::jsonb)
+                  FROM drop_off_outbox
+                  WHERE published_at IS NOT NULL
+                    AND drop_id IN ('e2e-drop-ok', 'e2e-drop-rejected', 'e2e-drop-failed')
+              """))
+              return rows if rows.keys() == expected.keys() else None
+
+          event_ids = wait_for(
+              "three published drop-off events", published_ids, timeout=45,
+          )
+
+          kafka = ("exec", "-T", "kafka")
+
+          offsets = compose(
+              *kafka, "/opt/kafka/bin/kafka-get-offsets.sh",
+              "--bootstrap-server", "kafka:9092",
+              "--topic", "parcel-events", "--time", "latest",
+          )
+
+          topic, partition, count = offsets.strip().split(":")
+          require(topic == "parcel-events" and partition == "0", "Unexpected topic layout")
+          require(int(count) >= len(expected), "Kafka has too few events")
+
+          messages = compose(
+              *kafka, "/opt/kafka/bin/kafka-console-consumer.sh",
+              "--bootstrap-server", "kafka:9092",
+              "--topic", "parcel-events",
+              "--partition", "0",
+              "--offset", "earliest",
+              "--max-messages", count,
+              "--timeout-ms", "15000",
+              "--property", "print.headers=true",
+          )
+
+          seen = set()
+
+          for line in messages.splitlines():
+              header_text, separator, body = line.partition("\t")
+              if not separator or not body.lstrip().startswith("{"):
+                  continue
+
+              payload = json.loads(body)
+              drop_id = payload.get("dropId")
+              if drop_id not in expected:
+                  continue
+
+              headers = dict(
+                  part.split(":", 1) for part in header_text.split(",") if ":" in part
+              )
+              status, parcel_id, locker_id, reason_code = expected[drop_id]
+
+              require(drop_id not in seen, f"Duplicate event for {drop_id}")
+              require(headers.get("event_id") == event_ids[drop_id], f"Wrong event_id for {drop_id}")
+              require(headers.get("event_type") == f"drop_off.{status}", f"Wrong event_type for {drop_id}")
+              require(payload.get("parcelId") == parcel_id, f"Wrong parcelId for {drop_id}")
+              require(payload.get("lockerId") == locker_id, f"Wrong lockerId for {drop_id}")
+              require(payload.get("cellSize") == "M", f"Wrong cellSize for {drop_id}")
+              require(payload.get("reasonCode") == reason_code, f"Wrong reasonCode for {drop_id}")
+
+              seen.add(drop_id)
+              print(f"PASS: drop_off.{status} received from Kafka")
+
+          require(seen == expected.keys(), f"Missing events: {expected.keys() - seen}")
+          PY
 
       - name: Collect container logs
         if: always()
