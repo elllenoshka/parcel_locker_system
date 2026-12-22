@@ -717,6 +717,136 @@ paths:
                     status: 428
                     detail: If-Match header is required.
                     instance: /v1/parcels/parcel-001
+
+  /v1/parcels/{id}/redirect:
+    post:
+      tags:
+        - Parcels
+      summary: Redirect parcel to another locker
+      description: >
+        Redirects a parcel reservation to another locker.
+        Only the authenticated sender can redirect the parcel.
+        The parcel must have held status and an active reservation.
+        The server selects a suitable free cell in the target locker.
+        The source reservation is released and the target cell is
+        reserved atomically. The operation requires the current ETag
+        and an Idempotency-Key.
+        Repeating the same request with the same key returns the
+        previously saved response. Reusing the key with a different
+        request returns 422.
+      operationId: redirectParcel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Parcel identifier.
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          required: false
+          description: Current parcel ETag, including quotation marks.
+          schema:
+            type: string
+            pattern: '^"[0-9]+"$'
+          example: '"3"'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >
+            Unique request key. Retry the same request with the same
+            key and identical body if the result is unknown.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+          example: redirect-request-001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedirectParcelRequest'
+            example:
+              targetLockerId: locker-0002
+      responses:
+        '200':
+          description: Parcel successfully redirected.
+          headers:
+            ETag:
+              description: New parcel version after redirection.
+              schema:
+                type: string
+                pattern: '^"[0-9]+"$'
+              example: '"4"'
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParcelListItem'
+        '400':
+          description: Missing or invalid Idempotency-Key, malformed If-Match or invalid request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Request rejected by CSRF protection.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Parcel does not exist, is inaccessible, or target locker does not exist.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Reservation conflict or idempotent request is still processing.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                noAvailableCell:
+                  summary: No suitable free cell in target locker
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: No suitable free cell is available in the target locker.
+                    code: NO_AVAILABLE_CELL
+                idempotencyInProgress:
+                  summary: Same request is still processing
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    detail: A request with this Idempotency-Key is still processing.
+                    code: IDEMPOTENCY_IN_PROGRESS
+        '412':
+          description: The supplied ETag is outdated.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Idempotency-Key was already used with a different request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '428':
+          description: If-Match header is required.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
   /v1/parcels/{id}/drop-off:
     post:
       tags:
@@ -1246,6 +1376,18 @@ components:
         type: string
       example: req-123456
   schemas:
+    RedirectParcelRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - targetLockerId
+      properties:
+        targetLockerId:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: Identifier of the target parcel locker. Must not be blank.
+          example: locker-0002
     NotificationHeadResponse:
       type: object
       required: [position]
@@ -1537,6 +1679,12 @@ components:
       type: object
       description: Problem Details response.
       properties:
+        code:
+          type: string
+          description: Stable machine-readable application error code.
+          examples:
+            - NO_AVAILABLE_CELL
+            - IDEMPOTENCY_IN_PROGRESS
         type:
           type: string
           format: uri-reference
