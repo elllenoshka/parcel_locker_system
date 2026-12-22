@@ -19,6 +19,27 @@ public class ProcessedMessageEntity {
     @Column(name = "processed_at", nullable = false)
     private OffsetDateTime processedAt;
 
+    @Column(name = "event_type")
+    private String eventType;
+
+    @Column(name = "drop_id")
+    private String dropId;
+
+    @Column(name = "parcel_id")
+    private String parcelId;
+
+    @Column(name = "locker_id")
+    private String lockerId;
+
+    @Column(name = "cell_size")
+    private String cellSize;
+
+    @Column(name = "reason_code")
+    private String reasonCode;
+
+    @Column(name = "disposition")
+    private String disposition;
+
     public ProcessedMessageEntity() {
     }
 
@@ -32,4 +53,12 @@ public class ProcessedMessageEntity {
     public void setProcessedAt(OffsetDateTime processedAt) {
         this.processedAt = processedAt;
     }
+
+    public String getEventType() { return eventType; }
+    public String getDropId() { return dropId; }
+    public String getParcelId() { return parcelId; }
+    public String getLockerId() { return lockerId; }
+    public String getCellSize() { return cellSize; }
+    public String getReasonCode() { return reasonCode; }
+    public String getDisposition() { return disposition; }
 }

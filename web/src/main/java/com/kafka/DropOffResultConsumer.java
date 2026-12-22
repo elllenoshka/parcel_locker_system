@@ -3,6 +3,7 @@ package com.kafka;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.api.dto.DropOffResultType;
 import com.service.DropOffResultService;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -21,8 +22,6 @@ public class DropOffResultConsumer {
 
     private static final Logger log =
             LoggerFactory.getLogger(DropOffResultConsumer.class);
-
-    private static final String EXPECTED_EVENT_TYPE = "drop_off.completed";
 
     private final ObjectMapper objectMapper;
     private final DropOffResultService dropOffResultService;
@@ -44,7 +43,7 @@ public class DropOffResultConsumer {
         Header eventTypeHeader =
                 record.headers().lastHeader("event_type");
 
-        if (eventTypeHeader == null) {
+        if (eventTypeHeader == null || eventTypeHeader.value() == null) {
             return;
         }
 
@@ -53,16 +52,17 @@ public class DropOffResultConsumer {
                 StandardCharsets.UTF_8
         );
 
-        if (!EXPECTED_EVENT_TYPE.equals(eventType)) {
+        DropOffResultType resultType = DropOffResultType.fromEventType(eventType);
+        if (resultType == null) {
             return;
         }
 
         Header eventIdHeader =
                 record.headers().lastHeader("event_id");
 
-        if (eventIdHeader == null) {
+        if (eventIdHeader == null || eventIdHeader.value() == null) {
             throw new IllegalArgumentException(
-                    "Drop-off completion event is missing event_id header"
+                    "Drop-off result event is missing event_id header"
             );
         }
 
@@ -78,17 +78,21 @@ public class DropOffResultConsumer {
             String parcelId = requiredText(payload, "parcelId");
             String lockerId = requiredText(payload, "lockerId");
             String cellSize = requiredText(payload, "cellSize");
+            String reasonCode = resultType.isFailure()
+                    ? requiredText(payload, "reasonCode") : null;
 
             dropOffResultService.process(
                     eventId,
+                    resultType,
                     dropId,
                     parcelId,
                     lockerId,
-                    cellSize
+                    cellSize,
+                    reasonCode
             );
 
             log.info(
-                    "Drop-off completion event processed: eventId={}, dropId={}, parcelId={}",
+                    "Drop-off result processed: eventId={}, dropId={}, parcelId={}",
                     eventId,
                     dropId,
                     parcelId
