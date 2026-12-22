@@ -6,7 +6,7 @@ x-server: &web-server
     SPRING_DATASOURCE_PASSWORD: app
     KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     OUTBOX_TOPIC: parcel-events
-    WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+    WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:-local-web-dpc-token}
     DPC_BASE_URL: http://dpc:8000
     DPC_API_TOKEN: dev-token
   depends_on:
@@ -147,7 +147,7 @@ services:
   dpc:
     build: ./dpc
     environment:
-      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:?Set WEB_INTERNAL_TOKEN}
+      WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:-local-web-dpc-token}
       DPC_LOCKER_SYNC_ENABLED: "true"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
       SPRING_DATASOURCE_USERNAME: dpc
