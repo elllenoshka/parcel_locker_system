@@ -83,7 +83,7 @@ services:
           --topic ws-session-events \
           --partitions 1 \
           --replication-factor 1
-        
+
         /opt/kafka/bin/kafka-topics.sh \
           --bootstrap-server kafka:9092 \
           --create --if-not-exists \
@@ -162,6 +162,7 @@ services:
       DPC_LOCKER_SYNC_TIMEOUT_MS: "5000"
 
       DPC_PICKUP_ENABLED: "true"
+      APP_DROPOFF_EVENTS_ENABLED: "true"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       DPC_PICKUP_REQUEST_TOPIC: parcel-events
       DPC_PICKUP_RESULT_TOPIC: pickup-code-results
@@ -183,8 +184,6 @@ services:
 
     restart: unless-stopped
     stop_grace_period: 30s
-
-
 
 volumes:
   pgdata:

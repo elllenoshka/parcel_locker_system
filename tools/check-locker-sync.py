@@ -280,6 +280,12 @@ def check():
     print("TEST 3: duplicate resources - PASS", flush=True)
 
     # 4. Конфлікт із тестовим ресурсом та відкат.
+    sql("""
+        INSERT INTO locker_cells (locker_id, size, total, used, web_managed)
+        VALUES ('locker-check', 'M', 100000, 0, false)
+        ON CONFLICT (locker_id, size) DO NOTHING
+    """)
+
     conflict = snapshot()
 
     conflict["lockers"].append({
