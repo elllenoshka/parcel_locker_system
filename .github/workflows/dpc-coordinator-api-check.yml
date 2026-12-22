@@ -26,14 +26,25 @@ jobs:
     timeout-minutes: 20
 
     env:
-      COMPOSE_FILE: compose.yaml:dpc/compose.etcd.yaml:dpc/compose.coordinators.yaml
+      COMPOSE_FILE: compose.yaml:dpc/compose.etcd.yaml:dpc/compose.coordinators.yaml:.dpc-coordinator-api-ci.compose.yaml
       COMPOSE_PROJECT_NAME: dpc-lr6-api
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate configuration
-        run: docker compose config --quiet
+      - name: Prepare isolated Coordinator API configuration
+        run: |
+          cat > .dpc-coordinator-api-ci.compose.yaml <<'EOF'
+          services:
+            dpc:
+              environment:
+                DPC_LOCKER_SYNC_ENABLED: "false"
+            coordinator-b:
+              environment:
+                DPC_LOCKER_SYNC_ENABLED: "false"
+          EOF
+
+          docker compose config --quiet
 
       - name: Start services
         run: |
@@ -156,6 +167,13 @@ jobs:
           done
 
           test "$ready" = "true"
+
+          docker compose exec -T -e PGPASSWORD=dpc_local postgres \
+            psql -U dpc -d dpc -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO locker_cells (locker_id, size, total, used)
+          VALUES ('locker-check', 'M', 100000, 0)
+          ON CONFLICT (locker_id, size) DO NOTHING;
+          SQL
 
           owner=$(jq -r '.owner' before-a.json)
           generation=$(jq -r '.generation' before-a.json)
