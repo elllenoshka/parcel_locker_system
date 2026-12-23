@@ -307,3 +307,6 @@ button:focus-visible {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+#parcels-list button {
+    margin-top: 12px;
+}

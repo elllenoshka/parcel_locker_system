@@ -1,4 +1,13 @@
-const API_BASE_URL = "http://localhost:8080";
+function resolveApiBaseUrl() {
+    const fromGlobal = window.__APP_CONFIG__?.apiBaseUrl;
+    const fromMeta = document
+        .querySelector('meta[name="api-base-url"]')
+        ?.getAttribute("content");
+    const raw = (fromGlobal || fromMeta || "http://localhost:8080").trim();
+    return raw.replace(/\/+$/, "");
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 const form = document.querySelector("#reservation-form");
 const lockerSelect = document.querySelector("#locker");
@@ -11,6 +20,33 @@ const button = form.querySelector('button[type="submit"]');
 let submitting = false;
 let lockers = [];
 let currentAttempt = null;
+
+// Keep an uncertain reservation retry tied to the same authenticated user.
+function reservationStorageKey(userId) {
+    return `parcel-locker:reservation:${userId}`;
+}
+
+function restoreReservationAttempt(userId) {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(reservationStorageKey(userId)));
+        return saved && typeof saved.body === "string" &&
+        typeof saved.key === "string" ? saved : null;
+    } catch {
+        return null;
+    }
+}
+
+function saveReservationAttempt(userId, attempt) {
+    try {
+        if (attempt) {
+            sessionStorage.setItem(reservationStorageKey(userId), JSON.stringify(attempt));
+        } else {
+            sessionStorage.removeItem(reservationStorageKey(userId));
+        }
+    } catch {
+        // Storage can be unavailable; in-page retries still work.
+    }
+}
 
 function showMessage(message) {
     result.textContent = message;
@@ -284,11 +320,12 @@ form.addEventListener("submit", async (event) => {
     const body = JSON.stringify(request);
 
     if (currentAttempt?.body !== body) {
-        currentAttempt = {
-            body,
-            key: crypto.randomUUID()
-        };
+        const saved = restoreReservationAttempt(currentUser.id);
+        currentAttempt = saved?.body === body
+            ? saved
+            : { body, key: crypto.randomUUID() };
     }
+    saveReservationAttempt(currentUser.id, currentAttempt);
 
     submitting = true;
 
@@ -338,6 +375,7 @@ form.addEventListener("submit", async (event) => {
         );
 
         currentAttempt = null;
+        saveReservationAttempt(currentUser.id, null);
     } catch (error) {
         const confirmedRejection =
             error.status >= 400 &&
@@ -345,7 +383,12 @@ form.addEventListener("submit", async (event) => {
             error.status !== 408;
 
         if (error.status === 401) {
+            const prevUserId = currentUser?.id;
             currentUser = null;
+            currentAttempt = null;
+            if (prevUserId) {
+                saveReservationAttempt(prevUserId, null);
+            }
 
             loginMessage.textContent =
                 "Сесія завершилася. Увійдіть знову.";
@@ -355,6 +398,7 @@ form.addEventListener("submit", async (event) => {
             );
         } else if (confirmedRejection) {
             currentAttempt = null;
+            saveReservationAttempt(currentUser.id, null);
             showMessage(error.message);
         } else {
             showMessage(
@@ -368,17 +412,20 @@ form.addEventListener("submit", async (event) => {
 
         console.error(error);
     } finally {
-        submitting = false;
+    submitting = false;
+    button.textContent = "Забронювати комірку";
 
-        fields.forEach(field => {
-            field.disabled = false;
-        });
+    fields.forEach(field => {
+        field.disabled = false;
+    });
 
-        if (currentUser) {
-            clearParcels();
-            loadAllParcels();
-        }
+    updateAuthUI();
+
+    if (currentUser) {
+        clearParcels();
+        loadAllParcels();
     }
+}
 });
 
 const loginSection = document.querySelector("#login-section");
@@ -447,6 +494,26 @@ const stopPickupButton = document.querySelector("#stop-pickup-waiting");
 const pickupKeys = new Map();
 let pickupController = null;
 
+function pickupStorageKey(userId, parcelId) {
+    return `parcel-locker:pickup:${userId}:${parcelId}`;
+}
+
+function getPickupKey(userId, parcelId) {
+    if (!pickupKeys.has(parcelId)) {
+        let saved = null;
+        try { saved = sessionStorage.getItem(pickupStorageKey(userId, parcelId)); } catch {}
+        const key = saved || crypto.randomUUID();
+        pickupKeys.set(parcelId, key);
+        try { sessionStorage.setItem(pickupStorageKey(userId, parcelId), key); } catch {}
+    }
+    return pickupKeys.get(parcelId);
+}
+
+function clearPickupKey(userId, parcelId) {
+    pickupKeys.delete(parcelId);
+    try { sessionStorage.removeItem(pickupStorageKey(userId, parcelId)); } catch {}
+}
+
 function clearPickupOperation() {
     pickupController?.abort();
     pickupController = null;
@@ -483,9 +550,8 @@ async function startPickupOperation(parcelId) {
         return;
     }
 
-    if (!pickupKeys.has(parcelId)) {
-        pickupKeys.set(parcelId, crypto.randomUUID());
-    }
+    const pickupUserId = currentUser.id;
+    const pickupKey = getPickupKey(pickupUserId, parcelId);
 
     const controller = new AbortController();
     pickupController = controller;
@@ -512,7 +578,7 @@ async function startPickupOperation(parcelId) {
                 method: "POST",
                 headers: {
                     Accept: "application/json, application/problem+json",
-                    "Idempotency-Key": pickupKeys.get(parcelId)
+                    "Idempotency-Key": pickupKey
                 },
                 signal: controller.signal
             }
@@ -566,6 +632,7 @@ async function startPickupOperation(parcelId) {
 
                 pickupMessage.textContent =
                     heading + "Операцію завершено.\n" + resultText;
+                clearPickupKey(pickupUserId, parcelId);
                 return;
             }
 
@@ -585,6 +652,7 @@ async function startPickupOperation(parcelId) {
                 pickupMessage.textContent =
                     heading + "Операція завершилася невдало.\n" +
                     reasonText;
+                clearPickupKey(pickupUserId, parcelId);
                 return;
             }
 
@@ -870,16 +938,18 @@ function updateAuthUI() {
         notificationsRetryTimer = null;
         notificationsRetryDelay = 1000;
 
+        notificationsGeneration++;
         const socket = notificationsSocket;
         notificationsSocket = null;
-        socket?.close();
+        socket?.close(1000, "Session ended");
 
         shownNotificationIds.clear();
         notificationsHistoryPosition = "0";
         notificationsList.replaceChildren();
         notificationsStatus.textContent = "";
     } else if (!authBusy) {
-    connectNotifications();  }
+        connectNotifications();
+    }
 
 
     parcelsList.querySelectorAll("[data-redirect-parcel]")
@@ -889,11 +959,6 @@ function updateAuthUI() {
                 redirectSubmitting;
         });
 
-    parcelsList.querySelectorAll("[data-redirect-parcel]")
-        .forEach(redirectButton => {
-            redirectButton.disabled =
-                authBusy || submitting || parcelsLoading;
-        });
 
     loginSection.hidden = loggedIn;
     accountSection.hidden = !loggedIn;
@@ -1043,6 +1108,7 @@ logoutButton.addEventListener("click", async () => {
             throw new Error("Неочікувана відповідь після виходу.");
         }
 
+        saveReservationAttempt(currentUser.id, null);
         currentUser = null;
         currentAttempt = null;
 
@@ -1089,6 +1155,8 @@ async function getNotificationsTicket() {
 }
 
 let notificationsSocket = null;
+let notificationsConnecting = false;
+let notificationsGeneration = 0;
 
 const shownNotificationIds = new Set();
 let notificationsHistoryPosition = "0";
@@ -1206,6 +1274,7 @@ async function connectNotifications() {
     if (
         !currentUser ||
         authBusy ||
+        notificationsConnecting ||
         notificationsReconnectButton.disabled ||
         notificationsSocket?.readyState === WebSocket.CONNECTING ||
         notificationsSocket?.readyState === WebSocket.OPEN
@@ -1214,6 +1283,8 @@ async function connectNotifications() {
     }
 
     const userId = currentUser.id;
+    const generation = notificationsGeneration;
+    notificationsConnecting = true;
 
     notificationsReconnectButton.disabled = true;
     notificationsStatus.textContent = "Підключаємо сповіщення…";
@@ -1221,7 +1292,7 @@ async function connectNotifications() {
     try {
         const ticket = await getNotificationsTicket();
 
-        if (currentUser?.id !== userId) {
+        if (currentUser?.id !== userId || notificationsGeneration !== generation) {
             return;
         }
 
@@ -1344,6 +1415,7 @@ async function connectNotifications() {
             scheduleNotificationsReconnect(userId);
         }
     } finally {
+        notificationsConnecting = false;
         notificationsReconnectButton.disabled = false;
     }
 }
