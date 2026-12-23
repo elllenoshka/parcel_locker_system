@@ -25,5 +25,18 @@ public interface WsTicketRepository
             @Param("now") Instant now
     );
 
+
+    @Modifying
+    @Query(value = """
+        UPDATE ws_ticket
+        SET consumed_at = :now
+        WHERE session_id = :sessionId
+          AND consumed_at IS NULL
+        """, nativeQuery = true)
+    int revokeOutstandingForSession(
+            @Param("sessionId") String sessionId,
+            @Param("now") Instant now
+    );
+
     Optional<WsTicketEntity> findByTokenHash(String tokenHash);
 }
