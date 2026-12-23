@@ -439,6 +439,14 @@ paths:
                     status: 422
                     detail: Parcel weight must be greater than zero.
                     instance: /v1/parcels
+                invalidRecipientPhone:
+                  summary: Recipient phone has an invalid format
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Recipient phone must start with +380 and contain 9 following digits.
+                    instance: /v1/parcels
                 idempotencyKeyConflict:
                   summary: Same idempotency key used with a different request
                   value:
@@ -727,7 +735,7 @@ paths:
                     type: about:blank
                     title: Unprocessable Entity
                     status: 422
-                    detail: Recipient phone must contain 13 digits and must start with +380.
+                    detail: Recipient phone must start with +380 and contain 9 following digits.
                     instance: /v1/parcels/parcel-001
                 unknownProperty:
                   summary: Request contains a protected or unknown property
@@ -1644,7 +1652,8 @@ components:
           type:
             - string
             - "null"
-          description: Optional recipient phone number.
+          pattern: '^\+380[0-9]{9}$'
+          description: Optional recipient phone number in Ukrainian international format.
           examples:
             - '+380501234567'
         weightG:
