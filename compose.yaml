@@ -148,7 +148,7 @@ services:
     build: ./dpc
     environment:
       WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:-local-web-dpc-token}
-      DPC_LOCKER_SYNC_ENABLED: "true"
+      DPC_LOCKER_SYNC_ENABLED: "${DPC_LOCKER_SYNC_ENABLED:-false}"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
       SPRING_DATASOURCE_USERNAME: dpc
       SPRING_DATASOURCE_PASSWORD: dpc_local

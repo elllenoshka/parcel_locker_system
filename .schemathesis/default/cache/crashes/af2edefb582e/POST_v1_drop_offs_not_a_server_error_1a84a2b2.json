@@ -1,0 +1,89 @@
+{
+  "operation": "POST /v1/drop-offs",
+  "method": "POST",
+  "path_template": "/v1/drop-offs",
+  "fingerprint": "1a84a2b2",
+  "case_id": "Hi2EoU",
+  "code_sample": "curl -X POST -H 'Authorization: [Filtered]' -H 'Content-Type: application/json' -d '{\"drop_id\": \"dpc-check-{uuid}\", \"parcel_id\": \"parcel-{uuid}\", \"locker_id\": \"locker-check\", \"size\": \"M\"}' http://localhost:8000/v1/drop-offs",
+  "sequence": [
+    {
+      "method": "POST",
+      "url": "http://localhost:8000/v1/drop-offs",
+      "url_template": "http://localhost:8000/v1/drop-offs",
+      "headers": {
+        "User-Agent": "schemathesis/4.36.3",
+        "Accept-Encoding": "gzip, deflate, zstd",
+        "Accept": "*/*",
+        "Connection": "keep-alive",
+        "Authorization": "[Filtered]",
+        "X-Schemathesis-TestCaseId": "Hi2EoU",
+        "Content-Type": "application/json",
+        "Content-Length": "103"
+      },
+      "response": {
+        "status_code": 500,
+        "headers": {
+          "content-type": "application/problem+json",
+          "transfer-encoding": "chunked",
+          "date": "Fri, 18 Dec 2026 12:38:57 GMT",
+          "connection": "close"
+        },
+        "body": "{\"detail\":\"Internal server error\",\"instance\":\"/v1/drop-offs\",\"status\":500,\"title\":\"Internal Server Error\"}"
+      },
+      "link": null,
+      "checks": [
+        {
+          "name": "not_a_server_error",
+          "status": "failure",
+          "message": "Server error"
+        }
+      ],
+      "meta": {
+        "generation": {
+          "time": 0.000269699958153069,
+          "mode": "positive"
+        },
+        "components": {},
+        "phase": {
+          "name": "examples",
+          "data": {
+            "type": "ExamplesPhaseData",
+            "description": "Positive test case",
+            "location": null,
+            "parameter": null,
+            "parameter_location": null,
+            "mutations": []
+          }
+        },
+        "pool_draws": [],
+        "pool_misses": [],
+        "semantic_draws": [],
+        "dictionary_draws": [],
+        "constants_draws": [],
+        "raw_containers": {}
+      },
+      "path": "/v1/drop-offs",
+      "path_parameters": {},
+      "query": {},
+      "case_headers": {
+        "Authorization": "[Filtered]"
+      },
+      "cookies": {},
+      "case_body": {
+        "encoding": "json",
+        "value": {
+          "drop_id": "dpc-check-{uuid}",
+          "parcel_id": "parcel-{uuid}",
+          "locker_id": "locker-check",
+          "size": "M"
+        }
+      },
+      "media_type": "application/json",
+      "parent_index": null,
+      "auth_identity": null,
+      "operation": "POST /v1/drop-offs",
+      "sent_by_check": false
+    }
+  ],
+  "aliases": []
+}
