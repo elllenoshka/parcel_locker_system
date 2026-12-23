@@ -27,8 +27,6 @@ public class PickupCodeResultService {
 
     private static final String HANDLER = "pickup-code-issue";
 
-    private final O44Failpoint o44Failpoint;
-
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -45,8 +43,7 @@ public class PickupCodeResultService {
             NotificationRepository notificationRepository,
             OutboxEventRepository outboxEventRepository,
             ObjectMapper objectMapper,
-            JdbcTemplate jdbcTemplate,
-            O44Failpoint o44Failpoint
+            JdbcTemplate jdbcTemplate
     ) {
         this.operationRepository = operationRepository;
         this.processedMessageRepository = processedMessageRepository;
@@ -54,7 +51,7 @@ public class PickupCodeResultService {
         this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
-        this.o44Failpoint = o44Failpoint;
+    
     }
 
     @Transactional
@@ -194,8 +191,6 @@ public class PickupCodeResultService {
 
         processedMessageRepository.save(processed);
         entityManager.flush();
-
-        o44Failpoint.afterExternalBeforeCommit(operationId);
     }
 
     private long nextNotificationPosition(String userId) {
