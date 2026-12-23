@@ -15,6 +15,7 @@ dpc:
   # У Compose сервіс має назву dpc, а в конфігурації DPC checker очікує роль api.
   services:
     api: dpc
+    ray-worker: ray-worker-1
 
   # Тривалість контрольного навантаження О1.4 у секундах.
   load_s: 10
