@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.client.RestClientException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,17 +24,20 @@ public class ParcelService {
     private final ParcelCursorCodec parcelCursorCodec;
     private final ParcelCreationService parcelCreationService;
     private final DropOffClient dropOffClient;
+    private final DropOffRequestService dropOffRequestService;
 
     public ParcelService(
             ParcelRepository parcelRepository,
             ParcelCursorCodec parcelCursorCodec,
             ParcelCreationService parcelCreationService,
-            DropOffClient dropOffClient
+            DropOffClient dropOffClient,
+            DropOffRequestService dropOffRequestService
     ) {
         this.parcelRepository = parcelRepository;
         this.parcelCursorCodec = parcelCursorCodec;
         this.parcelCreationService = parcelCreationService;
         this.dropOffClient = dropOffClient;
+        this.dropOffRequestService = dropOffRequestService;
     }
 
     public CreateParcelResponse createParcel(
@@ -213,40 +217,15 @@ public class ParcelService {
         return ((Number) result.get("version")).longValue();
     }
 
-    @Transactional(readOnly = true)
-    public void dropOffParcel(String senderId, String parcelId) {
-
-        ParcelListRow parcel = parcelRepository
-                .findParcelForDropOff(parcelId, senderId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Parcel not found."
-                ));
-
-        if (!"held".equals(parcel.getStatus())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Parcel must be in held status."
-            );
+    public void dropOffParcel(String senderId, String parcelId, String idempotencyKey) {
+        DropOffRequest request = dropOffRequestService.prepare(senderId, parcelId, idempotencyKey);
+        DropOffResult result;
+        try {
+            result = dropOffClient.submit(request);
+        } catch (RestClientException ex) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "DPC response unavailable. Retry with the same Idempotency-Key.", ex);
         }
-
-        if (!parcel.getExpiresAt().isAfter(Instant.now())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Parcel reservation has expired."
-            );
-        }
-
-        String dropId = UUID.randomUUID().toString();
-
-        DropOffRequest request = new DropOffRequest(
-                dropId,
-                parcel.getId(),
-                parcel.getLockerId(),
-                parcel.getSize()
-        );
-
-        DropOffResult result = dropOffClient.submit(request);
 
         if (result == null) {
             throw new ResponseStatusException(
