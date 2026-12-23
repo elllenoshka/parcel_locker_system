@@ -318,8 +318,8 @@ jobs:
           cat history.json
           cat resource.json
           cat api-evidence.txt
-
-        - name: Save results
+          
+      - name: Save results
         uses: actions/upload-artifact@v4
         with:
           name: dpc-lr6-api-results
