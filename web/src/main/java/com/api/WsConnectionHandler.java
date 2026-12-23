@@ -3,6 +3,7 @@ package com.api;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.lifecycle.ApplicationReadiness;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -26,8 +27,24 @@ public class WsConnectionHandler extends TextWebSocketHandler {
     private final ConcurrentMap<String, WebSocketSession> connections =
             new ConcurrentHashMap<>();
 
+    private final ApplicationReadiness readiness;
+
+    public WsConnectionHandler(ApplicationReadiness readiness) {
+        this.readiness = readiness;
+    }
+
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (!readiness.isReady()) {
+            try {
+                session.close(new CloseStatus(1012, "Service Restart"));
+            } catch (IOException e) {
+                log.warn("websocket_rejected_during_shutdown instance={} sessionId={}",
+                        instance, session.getId());
+            }
+            return;
+        }
+
         WebSocketSession safeSession =
                 new ConcurrentWebSocketSessionDecorator(
                         session,
@@ -95,6 +112,21 @@ public class WsConnectionHandler extends TextWebSocketHandler {
                 } catch (Exception e) {
                     // Connection may already be closed.
                 }
+            }
+        });
+    }
+
+
+    public void closeAllForShutdown() {
+        CloseStatus restart = new CloseStatus(1012, "Service Restart");
+        connections.values().forEach(session -> {
+            try {
+                if (session.isOpen()) {
+                    session.close(restart);
+                }
+            } catch (IOException e) {
+                log.warn("websocket_shutdown_close_failed instance={} sessionId={} error={}",
+                        instance, session.getId(), e.getClass().getSimpleName());
             }
         });
     }

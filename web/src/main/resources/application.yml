@@ -33,6 +33,15 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: latest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+      immediate-stop: true
+
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+server:
+  shutdown: graceful
 
 
 app:
