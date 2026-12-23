@@ -8,8 +8,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
+import com.fasterxml.jackson.databind.JsonNode;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
@@ -35,6 +39,30 @@ class DropOffResultConsumerTest {
         consumer.consume(record(type.eventType(), payload));
         verify(service).process("event", type, "drop", "parcel", "locker", "M",
                 type.isFailure() ? "REASON" : null);
+    }
+
+
+    @Test
+    void handlesLegacyV1EventWithoutKafkaMetadataHeaders() throws Exception {
+        try (InputStream fixture = getClass().getResourceAsStream(
+                "/compatibility/drop-off-result-v1.json")) {
+            assertNotNull(fixture);
+            JsonNode payload = new ObjectMapper().readTree(fixture);
+            var record = new ConsumerRecord<String, String>(
+                    "parcel-events", 0, 1L, "legacy-parcel-001", payload.toString());
+
+            consumer.consume(record);
+
+            verify(service).process(
+                    "legacy-event-001",
+                    DropOffResultType.COMPLETED,
+                    "legacy-drop-001",
+                    "legacy-parcel-001",
+                    "legacy-locker-001",
+                    "M",
+                    null
+            );
+        }
     }
 
     @Test

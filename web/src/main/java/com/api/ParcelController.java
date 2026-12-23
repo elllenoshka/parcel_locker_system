@@ -140,11 +140,12 @@ public class ParcelController {
     @PostMapping("/{id}/drop-off")
     public ResponseEntity<Void> dropOffParcel(
             HttpSession session,
-            @PathVariable String id
+            @PathVariable String id,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey
     ) {
         String senderId = getUserId(session);
 
-        parcelService.dropOffParcel(senderId, id);
+        parcelService.dropOffParcel(senderId, id, idempotencyKey);
 
         return ResponseEntity.accepted().build();
     }

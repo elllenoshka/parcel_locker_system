@@ -1,0 +1,20 @@
+{
+  "baseUrl": "http://localhost:8080",
+  "endpoint": "GET /v1/lockers",
+  "concurrency": 20,
+  "durationSeconds": 120.027,
+  "requests": 124688,
+  "successfulRequests": 124492,
+  "technicalErrors": 196,
+  "technicalErrorRatePercent": 0.1572,
+  "errorStatuses": {
+    "502": 196
+  },
+  "updatedServicesInOrder": [
+    "app-a",
+    "app-b"
+  ],
+  "updateFailure": null,
+  "thresholdPercent": 0.5,
+  "passed": true
+}

@@ -1,0 +1,8 @@
+{
+  "eventId": "legacy-event-001",
+  "eventType": "drop_off.completed",
+  "drop_id": "legacy-drop-001",
+  "parcel_id": "legacy-parcel-001",
+  "locker_id": "legacy-locker-001",
+  "size": "M"
+}
