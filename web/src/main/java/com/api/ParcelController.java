@@ -2,8 +2,10 @@
 package com.api;
 
 import com.api.dto.*;
+import com.db.entity.OperationEntity;
 import com.service.ParcelRedirectService;
 import com.service.ParcelService;
+import com.service.OperationService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -20,12 +22,16 @@ public class ParcelController {
 
     private final ParcelService parcelService;
     private final ParcelRedirectService parcelRedirectService;
+    private final OperationService operationService;
 
-
-    public ParcelController(ParcelService parcelService,
-                            ParcelRedirectService parcelRedirectService) {
+    public ParcelController(
+            ParcelService parcelService,
+            ParcelRedirectService parcelRedirectService,
+            OperationService operationService
+    ) {
         this.parcelService = parcelService;
         this.parcelRedirectService = parcelRedirectService;
+        this.operationService = operationService;
     }
 
     @PostMapping
@@ -119,9 +125,18 @@ public class ParcelController {
             );
         }
 
-        Long expectedVersion = Long.parseLong(
-                ifMatch.substring(1, ifMatch.length() - 1)
-        );
+        Long expectedVersion;
+
+        try {
+            expectedVersion = Long.parseLong(
+                    ifMatch.substring(1, ifMatch.length() - 1)
+            );
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "If-Match version is invalid."
+            );
+        }
 
         Long newVersion = parcelService.updateRecipientPhone(
                 senderId,
@@ -138,16 +153,30 @@ public class ParcelController {
     }
 
     @PostMapping("/{id}/drop-off")
-    public ResponseEntity<Void> dropOffParcel(
+    public ResponseEntity<OperationResponse> dropOffParcel(
             HttpSession session,
             @PathVariable String id,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey
     ) {
         String senderId = getUserId(session);
 
-        parcelService.dropOffParcel(senderId, id, idempotencyKey);
+        OperationEntity operation = operationService.createDropOffOperation(
+                senderId, id, idempotencyKey
+        );
+        parcelService.submitDropOffOperation(
+                senderId, id, idempotencyKey, operation.getId()
+        );
+        operationService.markDropOffRunning(operation.getId());
+        // The DPC result event can arrive before the HTTP submission returns.
+        // Reload so the 202 body does not return a stale pending version.
+        OperationEntity currentOperation = operationService.getOperation(
+                operation.getId(), senderId
+        );
 
-        return ResponseEntity.accepted().build();
+        return ResponseEntity.accepted()
+                .header(HttpHeaders.LOCATION, "/v1/operations/" + operation.getId())
+                .header("Retry-After", "2")
+                .body(OperationResponse.from(currentOperation));
     }
 
 

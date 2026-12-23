@@ -3,9 +3,12 @@ package com.service;
 import com.api.dto.DropOffResultType;
 import com.db.entity.CellEntity;
 import com.db.entity.ParcelEntity;
+import com.db.entity.OperationEntity;
 import com.db.repository.CellRepository;
 import com.db.repository.ParcelRepository;
 import com.db.repository.ProcessedMessageRepository;
+import com.db.repository.OperationRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,7 +26,9 @@ class DropOffResultServiceTest {
     private final ParcelRepository parcels = mock(ParcelRepository.class);
     private final CellRepository cells = mock(CellRepository.class);
     private final ProcessedMessageRepository messages = mock(ProcessedMessageRepository.class);
-    private final DropOffResultService service = new DropOffResultService(parcels, cells, messages);
+    private final OperationRepository operations = mock(OperationRepository.class);
+    private final DropOffResultService service = new DropOffResultService(
+            parcels, cells, messages, operations, new ObjectMapper());
     private final ParcelEntity parcel = new ParcelEntity();
     private final CellEntity cell = new CellEntity();
 
@@ -57,6 +62,43 @@ class DropOffResultServiceTest {
         assertEquals(4L, parcel.getVersion());
         assertEquals(8L, cell.getVersion());
         verify(messages).setDisposition("drop-off-result", "event", "applied");
+    }
+
+    @Test
+    void completionMarksMatchingOperationSucceeded() {
+        OperationEntity operation = new OperationEntity();
+        operation.setId("drop");
+        operation.setOperationType("drop_off.submit");
+        operation.setParcelId("parcel");
+        operation.setStatus("pending");
+        operation.setVersion(1L);
+        when(operations.findByIdForUpdate("drop")).thenReturn(Optional.of(operation));
+
+        process(COMPLETED, null);
+
+        assertEquals("succeeded", operation.getStatus());
+        assertEquals(2L, operation.getVersion());
+        assertNotNull(operation.getFinishedAt());
+        assertNotNull(operation.getResult());
+        verify(operations).save(operation);
+    }
+
+    @Test
+    void failureMarksMatchingOperationFailed() {
+        OperationEntity operation = new OperationEntity();
+        operation.setId("drop");
+        operation.setOperationType("drop_off.submit");
+        operation.setParcelId("parcel");
+        operation.setStatus("pending");
+        operation.setVersion(1L);
+        when(operations.findByIdForUpdate("drop")).thenReturn(Optional.of(operation));
+
+        process(FAILED, "DPC_FAILURE");
+
+        assertEquals("failed", operation.getStatus());
+        assertEquals("DPC_FAILURE", operation.getErrorCode());
+        assertEquals(2L, operation.getVersion());
+        verify(operations).save(operation);
     }
 
     @ParameterizedTest

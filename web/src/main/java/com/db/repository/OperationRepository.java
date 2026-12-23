@@ -22,6 +22,13 @@ public interface OperationRepository extends JpaRepository<OperationEntity, Stri
             String ownerId
     );
 
+    boolean existsByOwnerIdAndOperationTypeAndParcelIdAndStatusIn(
+            String ownerId,
+            String operationType,
+            String parcelId,
+            java.util.Collection<String> statuses
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT o FROM OperationEntity o

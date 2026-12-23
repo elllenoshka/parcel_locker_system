@@ -227,7 +227,18 @@ public class ParcelService {
     }
 
     public void dropOffParcel(String senderId, String parcelId, String idempotencyKey) {
-        DropOffRequest request = dropOffRequestService.prepare(senderId, parcelId, idempotencyKey);
+        submitDropOffOperation(senderId, parcelId, idempotencyKey, null);
+    }
+
+    public void submitDropOffOperation(
+            String senderId,
+            String parcelId,
+            String idempotencyKey,
+            String operationId
+    ) {
+        DropOffRequest request = dropOffRequestService.prepare(
+                senderId, parcelId, idempotencyKey, operationId
+        );
         DropOffResult result;
         try {
             result = dropOffClient.submit(request);
@@ -236,10 +247,14 @@ public class ParcelService {
                     "DPC response unavailable. Retry with the same Idempotency-Key.", ex);
         }
 
-        if (result == null) {
+        if (result == null
+                || !request.dropId().equals(result.dropId())
+                || !request.parcelId().equals(result.parcelId())
+                || !request.lockerId().equals(result.lockerId())
+                || !request.size().equals(result.size())) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
-                    "DPC returned an empty response."
+                    "DPC returned an invalid or empty drop-off response."
             );
         }
     }
