@@ -1,3 +1,4 @@
+
 openapi: 3.1.0
 info:
   title: C11 «Поштомати» — DPC API
@@ -180,7 +181,7 @@ paths:
                   description: Кількість частин поділу проміжку
                 workers:
                   type: integer
-                  enum: [ 1, 2, 4, 8 ]
+                  enum: [1, 2, 4, 8]
                 method:
                   type: string
                   enum:
@@ -262,7 +263,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-
 
   /v1/reports/main/refresh:
     post:
@@ -434,6 +434,43 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/stream/scenario:
+    post:
+      operationId: prepareStreamScenario
+      summary: Підготувати контрольний сценарій Kafka для ЛР5
+      description: |
+        Запускає підготовку контрольних подій для потокової панелі.
+        Параметр fresh дозволяє запросити новий сценарій.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fresh:
+                  type: boolean
+                  default: true
+            example:
+              fresh: true
+      responses:
+        '200':
+          description: Запит на підготовку сценарію виконано.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '202':
+          description: Підготовку сценарію запущено.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /v1/coordinator:
     get:
       operationId: getCoordinator
@@ -511,6 +548,35 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/history/check:
+    get:
+      operationId: checkCoordinatorHistory
+      summary: Перевірити узгодженість історії координаторів для ЛР6
+      description: |
+        Повертає результат перевірки історії операцій координаторів.
+        Поле ok використовується автоматичною перевіркою ЛР6.
+      responses:
+        '200':
+          description: Результат перевірки історії.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  count:
+                    type: integer
+                    minimum: 0
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
 components:
   securitySchemes:
     apiToken:
@@ -570,6 +636,7 @@ components:
               type: number
             b:
               type: number
+
     DropOffRequest:
       type: object
       additionalProperties: false
