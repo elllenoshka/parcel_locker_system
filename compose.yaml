@@ -296,7 +296,7 @@ services:
       SPRING_DATASOURCE_USERNAME: dpc
       SPRING_DATASOURCE_PASSWORD: dpc_local
       API_TOKEN: dev-token
-      APP_COORDINATOR_ENABLED: "true"
+      APP_COORDINATOR_ENABLED: "false"
       APP_COORDINATOR_ID: coordinator-b
       APP_ETCD_URL: http://etcd:2379
     ports:
@@ -340,7 +340,7 @@ services:
       APP_COORDINATOR_ID: coordinator-a
       APP_ETCD_URL: http://etcd:2379
 
-      DPC_EXECUTION_MODE: ray
+      DPC_EXECUTION_MODE: local
       RAY_GATEWAY_URL: http://ray-head:8090
       RAY_INTERNAL_TOKEN: ${RAY_INTERNAL_TOKEN:-ray-local-effect-token}
       IN_FLIGHT_LIMIT: ${IN_FLIGHT_LIMIT:-2}
