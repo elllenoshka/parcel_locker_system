@@ -54,6 +54,11 @@ public class WsTicketService {
         );
     }
 
+    @Transactional
+    public void revokeOutstandingForSession(String sessionId) {
+        repository.revokeOutstandingForSession(sessionId, Instant.now());
+    }
+
     public record TicketPrincipal(String userId, String sessionId) {
     }
 

@@ -31,8 +31,19 @@ public class SessionLogoutPublisher {
 
             log.info("Published session.logout for session {}", sessionId);
 
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.error("Interrupted while publishing session.logout for session {}", sessionId, e);
+            throw new IllegalStateException(
+                    "Interrupted while publishing session.logout for session " + sessionId,
+                    e
+            );
         } catch (Exception e) {
             log.error("Failed to publish session.logout for session {}", sessionId, e);
+            throw new IllegalStateException(
+                    "Failed to publish session.logout for session " + sessionId,
+                    e
+            );
         }
     }
 }

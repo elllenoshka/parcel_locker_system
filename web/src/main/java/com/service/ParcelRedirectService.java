@@ -5,12 +5,15 @@ import com.api.dto.ParcelWithVersion;
 import com.db.entity.CellEntity;
 import com.db.entity.IdempotencyRequestEntity;
 import com.db.entity.ParcelEntity;
+import com.db.entity.ParcelRedirectHistoryEntity;
 import com.db.repository.CellRepository;
 import com.db.repository.IdempotencyRequestRepository;
 import com.db.repository.LockerRepository;
 import com.db.repository.ParcelRepository;
+import com.db.repository.ParcelRedirectHistoryRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,15 +36,21 @@ public class ParcelRedirectService {
     private final LockerRepository lockers;
     private final IdempotencyRequestRepository requests;
     private final ObjectMapper mapper;
+    private final ParcelRedirectHistoryRepository redirectHistory;
+    private final boolean redirectionEnabled;
 
     public ParcelRedirectService(ParcelRepository parcels, CellRepository cells,
             LockerRepository lockers, IdempotencyRequestRepository requests,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            ParcelRedirectHistoryRepository redirectHistory,
+            @Value("${app.features.parcel-redirection.enabled:false}") boolean redirectionEnabled) {
         this.parcels = parcels;
         this.cells = cells;
         this.lockers = lockers;
         this.requests = requests;
         this.mapper = mapper;
+        this.redirectHistory = redirectHistory;
+        this.redirectionEnabled = redirectionEnabled;
     }
 
     @Transactional
@@ -96,6 +105,13 @@ public class ParcelRedirectService {
             requests.flush();
         }
 
+        // Preserve idempotent replay of an already committed redirect while
+        // preventing any new redirect when the rollout flag is disabled.
+        if (!redirectionEnabled) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Parcel redirection is temporarily disabled.");
+        }
+
         if (parcel.getVersion() != expectedVersion) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                     "Parcel version is outdated.");
@@ -129,6 +145,18 @@ public class ParcelRedirectService {
         cells.save(source);
         cells.save(target);
         parcels.save(parcel);
+
+        redirectHistory.save(new ParcelRedirectHistoryEntity(
+                java.util.UUID.randomUUID().toString(),
+                parcelId,
+                senderId,
+                source.getId(),
+                target.getId(),
+                idempotencyKey,
+                expectedVersion,
+                parcel.getVersion(),
+                Instant.now()
+        ));
 
         ParcelWithVersion result = new ParcelWithVersion(new ParcelItemResponse(
                 parcel.getId(), target.getLockerId(), target.getId(), parcel.getRecipientPhone(),

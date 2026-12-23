@@ -5,6 +5,7 @@ import com.api.dto.CurrentUserResponse;
 import com.api.dto.LoginRequest;
 import com.service.AuthService;
 import com.service.SessionLogoutPublisher;
+import com.service.WsTicketService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -23,15 +24,18 @@ public class AuthController {
     private final AuthService authService;
     private final WsConnectionHandler wsConnectionHandler;
     private final SessionLogoutPublisher sessionLogoutPublisher;
+    private final WsTicketService wsTicketService;
 
     public AuthController(
             AuthService authService,
             WsConnectionHandler wsConnectionHandler,
-            SessionLogoutPublisher sessionLogoutPublisher
+            SessionLogoutPublisher sessionLogoutPublisher,
+            WsTicketService wsTicketService
     ) {
         this.authService = authService;
         this.wsConnectionHandler = wsConnectionHandler;
-        this.sessionLogoutPublisher=sessionLogoutPublisher;
+        this.sessionLogoutPublisher = sessionLogoutPublisher;
+        this.wsTicketService = wsTicketService;
     }
 
     @PostMapping("/login")
@@ -60,8 +64,13 @@ public class AuthController {
 
         String sessionId = session.getId();
 
-        wsConnectionHandler.closeByHttpSession(sessionId);
+        // A ticket created before logout must not authorize a later handshake.
+        wsTicketService.revokeOutstandingForSession(sessionId);
+
+        // Do not invalidate the HTTP session unless the cross-gateway logout
+        // signal has been acknowledged by Kafka.
         sessionLogoutPublisher.publish(sessionId);
+        wsConnectionHandler.closeByHttpSession(sessionId);
 
         session.invalidate();
 

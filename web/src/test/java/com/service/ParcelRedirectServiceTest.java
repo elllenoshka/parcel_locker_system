@@ -7,6 +7,7 @@ import com.db.repository.CellRepository;
 import com.db.repository.IdempotencyRequestRepository;
 import com.db.repository.LockerRepository;
 import com.db.repository.ParcelRepository;
+import com.db.repository.ParcelRedirectHistoryRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,8 +26,9 @@ class ParcelRedirectServiceTest {
     private final CellRepository cells = mock(CellRepository.class);
     private final LockerRepository lockers = mock(LockerRepository.class);
     private final IdempotencyRequestRepository requests = mock(IdempotencyRequestRepository.class);
+    private final ParcelRedirectHistoryRepository redirectHistory = mock(ParcelRedirectHistoryRepository.class);
     private final ParcelRedirectService service = new ParcelRedirectService(parcels, cells,
-            lockers, requests, new ObjectMapper().findAndRegisterModules());
+            lockers, requests, new ObjectMapper().findAndRegisterModules(), redirectHistory, true);
     private final ParcelEntity parcel = new ParcelEntity();
     private final CellEntity source = new CellEntity();
     private final CellEntity target = new CellEntity();
@@ -70,6 +72,45 @@ class ParcelRedirectServiceTest {
         assertEquals("reserved", target.getStatus());
         assertEquals(7L, target.getVersion().longValue());
         verify(requests).save(any());
+        var history = ArgumentCaptor.forClass(com.db.entity.ParcelRedirectHistoryEntity.class);
+        verify(redirectHistory).save(history.capture());
+        assertEquals("source", history.getValue().getSourceCellId());
+        assertEquals("target", history.getValue().getTargetCellId());
+        assertEquals(3L, history.getValue().getPreviousParcelVersion());
+        assertEquals(4L, history.getValue().getNewParcelVersion());
+    }
+
+
+    @Test
+    void redirectionCanBeDisabledByFeatureFlag() {
+        var disabled = new ParcelRedirectService(parcels, cells, lockers, requests,
+                new ObjectMapper().findAndRegisterModules(), redirectHistory, false);
+        var error = assertThrows(ResponseStatusException.class,
+                () -> disabled.redirect("sender", "parcel", "new-locker", "request-123", 3));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+        verify(parcels).findByIdForUpdate("parcel");
+        verify(requests).findBySenderIdAndOperationAndIdempotencyKey(
+                "sender", "POST:/v1/parcels/{id}/redirect", "request-123");
+        verifyNoInteractions(cells, lockers, redirectHistory);
+    }
+
+
+    @Test
+    void disabledFeatureStillReplaysPreviouslyCommittedRedirect() {
+        redirect();
+        var saved = ArgumentCaptor.forClass(IdempotencyRequestEntity.class);
+        verify(requests).save(saved.capture());
+        when(requests.findBySenderIdAndOperationAndIdempotencyKey(
+                "sender", "POST:/v1/parcels/{id}/redirect", "request-123"))
+                .thenReturn(Optional.of(saved.getValue()));
+
+        var disabled = new ParcelRedirectService(parcels, cells, lockers, requests,
+                new ObjectMapper().findAndRegisterModules(), redirectHistory, false);
+        var replay = disabled.redirect("sender", "parcel", "new-locker", "request-123", 3);
+
+        assertEquals(4L, replay.version().longValue());
+        verify(redirectHistory, times(1)).save(any());
+        verify(parcels, times(1)).save(any());
     }
 
     @Test

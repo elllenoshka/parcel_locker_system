@@ -42,6 +42,44 @@ tags:
   - name: Operations
     description: Asynchronous operations and their status
 paths:
+  /ready:
+    get:
+      tags:
+        - Health
+      security: []
+      summary: Readiness probe
+      description: >
+        Returns 200 while this instance accepts new work and 503 while it is
+        starting or draining during graceful shutdown.
+      operationId: readiness
+      responses:
+        '200':
+          description: Instance is ready to accept new work.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ACCEPTING]
+        '503':
+          description: Instance is starting or draining and does not accept new work.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [STARTING, DRAINING]
+
   /health:
     get:
       tags:
@@ -785,6 +823,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ParcelListItem'
+        '503':
+          description: Parcel redirection is disabled by the feature flag during rollout.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '400':
           description: Missing or invalid Idempotency-Key, malformed If-Match or invalid request.
           content:
@@ -858,6 +902,10 @@ paths:
         The parcel must have held status and an active reservation.
         The Web Backend sends a drop-off request to DPC.
         The endpoint returns 202 Accepted when the request is accepted.
+        Reuse the same Idempotency-Key when retrying after a timeout or lost
+        response. The stored DPC request retains its original drop ID across
+        Web instances and restarts. Without a key, legacy requests are
+        deduplicated per sender and parcel.
         The final parcel and cell state is updated after processing
         the corresponding DPC result event.
       operationId: dropOffParcel
@@ -869,6 +917,14 @@ paths:
           schema:
             type: string
           example: parcel-001
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Retry key scoped to the authenticated sender and drop-off operation. Reusing it for another parcel returns 422.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
       responses:
         '202':
           description: Drop-off request accepted.
@@ -893,7 +949,7 @@ paths:
                 detail: Parcel not found.
                 instance: /v1/parcels/parcel-001/drop-off
         '409':
-          description: Parcel is not in held status or its reservation has expired.
+          description: The reservation is inactive or the same key is being prepared concurrently.
           content:
             application/problem+json:
               schema:
@@ -917,6 +973,24 @@ paths:
                     instance: /v1/parcels/parcel-001/drop-off
         '502':
           description: DPC returned an empty response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '400':
+          description: Invalid Idempotency-Key.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: The key was already used for another parcel.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: DPC response unavailable. Retry with the same key; the original drop ID is retained.
           content:
             application/problem+json:
               schema:

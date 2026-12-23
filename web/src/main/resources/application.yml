@@ -33,6 +33,15 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: latest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+      immediate-stop: true
+
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+server:
+  shutdown: graceful
 
 
 app:
@@ -52,3 +61,6 @@ app:
   kafka:
     parcel-events-topic: ${OUTBOX_TOPIC:parcel-events}
     drop-off-result-group-id: ${DROP_OFF_RESULT_GROUP_ID:drop-off-result-web}
+  features:
+    parcel-redirection:
+      enabled: ${PARCEL_REDIRECTION_ENABLED:false}

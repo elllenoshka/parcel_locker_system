@@ -1,6 +1,7 @@
 package com.api;
 
 import com.service.WsTicketService;
+import com.lifecycle.ApplicationReadiness;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
@@ -18,9 +19,14 @@ public class WsHandshakeInterceptor implements HandshakeInterceptor {
             "http://localhost:63342";
 
     private final WsTicketService ticketService;
+    private final ApplicationReadiness readiness;
 
-    public WsHandshakeInterceptor(WsTicketService ticketService) {
+    public WsHandshakeInterceptor(
+            WsTicketService ticketService,
+            ApplicationReadiness readiness
+    ) {
         this.ticketService = ticketService;
+        this.readiness = readiness;
     }
 
     @Override
@@ -30,6 +36,11 @@ public class WsHandshakeInterceptor implements HandshakeInterceptor {
             WebSocketHandler wsHandler,
             Map<String, Object> attributes
     ) {
+        if (!readiness.isReady()) {
+            response.setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
+            return false;
+        }
+
         String origin = request.getHeaders().getOrigin();
 
         if (!ALLOWED_ORIGIN.equals(origin)) {
