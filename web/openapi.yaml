@@ -595,6 +595,7 @@ paths:
         A successful update increments the parcel version and returns
         the new ETag.
       operationId: updateParcelRecipientPhone
+      x-course: update
       parameters:
         - name: id
           in: path
@@ -736,6 +737,14 @@ paths:
                     title: Unprocessable Entity
                     status: 422
                     detail: Recipient phone must start with +380 and contain 9 following digits.
+                    instance: /v1/parcels/parcel-001
+                forbidden:
+                  summary: Attempt to modify protected parcel fields such as owner, status or version
+                  value:
+                    type: about:blank
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Request body has an invalid structure.
                     instance: /v1/parcels/parcel-001
                 unknownProperty:
                   summary: Request contains a protected or unknown property
@@ -1242,6 +1251,7 @@ paths:
         Allows staff members to take a free cell out of service.
         Only users with the staff role can perform this operation.
       operationId: takeCellOutOfService
+      x-course: staffaction
       parameters:
         - name: id
           in: path
