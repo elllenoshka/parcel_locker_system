@@ -22,7 +22,6 @@ public class OutboxPublisherService {
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
-    private final O44Failpoint o44Failpoint;
 
     @Value("${app.notifications.topic}")
     private String notificationsTopic;
@@ -33,13 +32,11 @@ public class OutboxPublisherService {
     public OutboxPublisherService(
             OutboxEventRepository repository,
             KafkaTemplate<String, String> kafkaTemplate,
-            ObjectMapper objectMapper,
-            O44Failpoint o44Failpoint
+            ObjectMapper objectMapper
     ) {
         this.repository = repository;
         this.kafkaTemplate = kafkaTemplate;
         this.objectMapper = objectMapper;
-        this.o44Failpoint = o44Failpoint;
     }
 
     @Scheduled(fixedDelay = 2000)
@@ -97,7 +94,6 @@ public class OutboxPublisherService {
                         event.getEntityVersion().toString()
                                 .getBytes(StandardCharsets.UTF_8)
                 );
-                o44Failpoint.publisherBeforeSend(event.getId());
 
                 kafkaTemplate.send(record).get(10, TimeUnit.SECONDS);
 
