@@ -1,3 +1,15 @@
+
+# Основна конфігурація спільного проєкту C11 «Поштомати».
+# Додаткові сервіси DPC підключаються автоматично.
+# Для запуску використовується один compose.yaml.
+
+include:
+  - dpc/compose.spark.yaml
+  - dpc/compose.spark-api.yaml
+  - dpc/compose.etcd.yaml
+  - dpc/compose.coordinators.yaml
+  - dpc/compose.ray.yaml
+
 x-server: &web-server
   build: ./web
   environment: &web-server-env
@@ -57,17 +69,18 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list" ]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
       interval: 5s
       timeout: 10s
       retries: 20
     restart: unless-stopped
+
   kafka-init:
     image: apache/kafka:3.9.1
     depends_on:
       kafka:
         condition: service_healthy
-    entrypoint: [ "/bin/bash", "-c" ]
+    entrypoint: ["/bin/bash", "-c"]
     command:
       - |
         /opt/kafka/bin/kafka-topics.sh \
@@ -90,6 +103,7 @@ services:
           --topic notifications \
           --partitions 1 \
           --replication-factor 1
+
         /opt/kafka/bin/kafka-topics.sh \
           --bootstrap-server kafka:9092 \
           --create --if-not-exists \
@@ -115,6 +129,7 @@ services:
       DROP_OFF_RESULT_GROUP_ID: drop-off-result-web
     ports:
       - "${APP_A_PORT:-8001}:8080"
+
   app-b:
     <<: *web-server
     depends_on:
