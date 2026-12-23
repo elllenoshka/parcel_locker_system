@@ -200,6 +200,19 @@ public class ParcelController {
                 .body(result.response());
     }
 
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<ParcelItemResponse> cancelParcel(
+            HttpSession session,
+            @PathVariable String id
+    ) {
+        String senderId = getUserId(session);
+
+        ParcelWithVersion result = parcelService.cancelParcel(senderId, id);
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.ETAG, "\"" + result.version() + "\"")
+                .body(result.response());
+    }
 
     private String getUserId(HttpSession session) {
         String userId = (String) session.getAttribute("userId");

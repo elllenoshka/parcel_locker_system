@@ -110,6 +110,7 @@ services:
     environment:
       <<: *web-server-env
       INSTANCE: app-a
+      PARCEL_REDIRECTION_ENABLED: "true"
       KAFKA_CONSUMER_GROUP_ID: ws-logout-app-a
       NOTIFICATIONS_GROUP_ID: notifications-app-a
       DROP_OFF_RESULT_GROUP_ID: drop-off-result-web
@@ -127,6 +128,7 @@ services:
     environment:
       <<: *web-server-env
       INSTANCE: app-b
+      PARCEL_REDIRECTION_ENABLED: "true"
       KAFKA_CONSUMER_GROUP_ID: ws-logout-app-b
       NOTIFICATIONS_GROUP_ID: notifications-app-b
       DROP_OFF_RESULT_GROUP_ID: drop-off-result-web

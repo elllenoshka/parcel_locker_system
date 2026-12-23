@@ -101,7 +101,7 @@ class DropOffRequestServiceTest {
         var client = mock(DropOffClient.class);
         when(client.submit(first)).thenThrow(new ResourceAccessException("timeout"))
                 .thenReturn(new DropOffResult(first.dropId(), "p1", "locker", "S", "queued", null));
-        var parcelsService = new ParcelService(parcels, null, null, client, service);
+        var parcelsService = new ParcelService(parcels, null, null, client, service,null,null);
         var ex = assertThrows(ResponseStatusException.class,
                 () -> parcelsService.dropOffParcel("sender", "p1", "request-123"));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
