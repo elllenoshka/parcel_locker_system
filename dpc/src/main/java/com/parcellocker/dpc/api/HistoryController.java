@@ -57,4 +57,21 @@ public class HistoryController {
 
         return Map.of("items", rows);
     }
+
+    @GetMapping("/v1/history/check")
+    public Map<String, Object> checkHistory() {
+
+        List<HistoryRow> rows = history().get("items");
+
+        boolean generationsValid = rows.stream()
+                .allMatch(row ->
+                        row.generation() >= 0
+                        && row.registered_generation() >= 0
+                        && row.generation() <= row.registered_generation());
+
+        return Map.of(
+                "ok", generationsValid,
+                "items", rows,
+                "count", rows.size());
+    }
 }
