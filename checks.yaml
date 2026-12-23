@@ -15,16 +15,21 @@ dpc:
   # У Compose сервіс має назву dpc, а в конфігурації DPC checker очікує роль api.
   services:
     api: dpc
+
   # Тривалість контрольного навантаження О1.4 у секундах.
   load_s: 10
+
   # Маршрут і поле, за якими checker перевіряє предметний інваріант О1.4.
   resource:
     path: /v1/locker-cells/locker-check
     ok_field: invariant_ok
+
   # О1.1–О1.4 — ядро ЛР1, тому items залишається порожнім.
   # О1.5 можна додати сюди лише після його реалізації та перевірки.
   items: []
-  # Налаштування перевірки ЛР2. bench_n має відповідати n фактично обраного benchmark.
+
+  # Налаштування перевірки ЛР2.
+  # bench_n має відповідати n фактично обраного benchmark.
   compute:
     tolerance: 1.0e-6
     bench_n: 500000000
@@ -34,5 +39,27 @@ dpc:
         - shared_unsafe
         - shared_locked
         - local
+
+  # ЛР4 — Spark: перевірка аналітичних звітів.
+  reports:
+    wait_field: status
+    field: items
+    keys:
+      - locker_id
+      - day
+      - size
+
+  # ЛР5 — Kafka: перевірка панелі потокових даних.
+  panel:
+    field: items
+    keys:
+      - locker_id
+      - window_start
+
+  # ЛР6 — etcd: налаштування перевірки історії.
+  # Маршрут /v1/history/check необхідно реалізувати перед перевіркою.
+  history:
+    check: /v1/history/check
+    ok_field: ok
 
 # Сценарій Web -> DPC додамо після реалізації та інтеграції обох API.
