@@ -91,6 +91,13 @@ read_results() {
         'length == $expected' "$file" > /dev/null
 }
 
+get_effects() {
+    curl -fsS --max-time 5 --get \
+        -H "Authorization: Bearer dev-token" \
+        --data-urlencode "operationId=$1" \
+        "$BASE_URL/effects"
+}
+
 sql() {
     dc exec -T \
         -e PGPASSWORD=dpc_local \
@@ -139,6 +146,19 @@ jq -e '
     (.eventId | length > 0)
 ' "$OUT/success.jsonl" > /dev/null
 
+effects_before_replay=$(get_effects pickup-operation-1 | jq -ceS .)
+jq -e \
+    --slurpfile result "$OUT/success.jsonl" '
+        type == "array" and
+        length == 1 and
+        .[0].operationId == "pickup-operation-1" and
+        .[0].parcelId == "pickup-test-parcel" and
+        .[0].status == "succeeded" and
+        .[0].pickupCode == $result[0].pickupCode and
+        (.[0].createdAt | type == "string" and length > 0)
+    ' <<< "$effects_before_replay" > /dev/null
+
+echo "O4.4: exactly one saved effect - PASS"
 echo "TEST 1: PASS"
 
 # Тест 2. Повторна доставка тієї самої події.
@@ -157,6 +177,10 @@ jq -se '
     .[0] == .[1]
 ' "$OUT/duplicate.jsonl" > /dev/null
 
+effects_after_replay=$(get_effects pickup-operation-1 | jq -ceS .)
+test "$effects_before_replay" = "$effects_after_replay"
+
+echo "O4.4: same response and effect after replay - PASS"
 echo "TEST 2: PASS"
 
 # Тест 3. Нова операція для тієї самої посилки.
@@ -200,6 +224,9 @@ jq -se '
     (.[3].pickupCode == null)
 ' "$OUT/final-results.jsonl" > /dev/null
 
+get_effects pickup-operation-3 | jq -e '. == []' > /dev/null
+
+echo "O4.4: no successful effect for a rejected operation - PASS"
 echo "TEST 4: PASS"
 
 # Тест 5. Перевірка записів у PostgreSQL.
