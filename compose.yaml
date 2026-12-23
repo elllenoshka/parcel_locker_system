@@ -1,3 +1,6 @@
+# Основна конфігурація спільного проєкту C11 «Поштомати».
+# Web, DPC, Kafka, Spark, Ray та etcd запускаються через один compose.yaml.
+
 x-server: &web-server
   build: ./web
   environment: &web-server-env
@@ -16,6 +19,15 @@ x-server: &web-server
       condition: service_healthy
   restart: unless-stopped
   stop_grace_period: 30s
+
+x-ray-node: &ray-node
+  build:
+    context: ./dpc/ray
+  image: parcel-dpc-ray:2.48.0
+  shm_size: "512m"
+  environment:
+    RAY_USAGE_STATS_ENABLED: "0"
+  restart: "no"
 
 services:
   postgres:
@@ -57,17 +69,18 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list" ]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
       interval: 5s
       timeout: 10s
       retries: 20
     restart: unless-stopped
+
   kafka-init:
     image: apache/kafka:3.9.1
     depends_on:
       kafka:
         condition: service_healthy
-    entrypoint: [ "/bin/bash", "-c" ]
+    entrypoint: ["/bin/bash", "-c"]
     command:
       - |
         /opt/kafka/bin/kafka-topics.sh \
@@ -90,6 +103,7 @@ services:
           --topic notifications \
           --partitions 1 \
           --replication-factor 1
+
         /opt/kafka/bin/kafka-topics.sh \
           --bootstrap-server kafka:9092 \
           --create --if-not-exists \
@@ -115,6 +129,7 @@ services:
       DROP_OFF_RESULT_GROUP_ID: drop-off-result-web
     ports:
       - "${APP_A_PORT:-8001}:8080"
+
   app-b:
     <<: *web-server
     depends_on:
@@ -144,15 +159,166 @@ services:
       - app-b
     restart: unless-stopped
 
-  dpc:
+  spark-data-init:
+    image: spark:4.2.0-java21-python3
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["chmod 1777 /data"]
+    volumes:
+      - spark-data:/data
+
+  spark-master:
+    image: spark:4.2.0-java21-python3
+    entrypoint: ["/opt/spark/bin/spark-class"]
+    command:
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8080"
+    ports:
+      - "8088:8080"
+    volumes:
+      - spark-data:/data
+
+  spark-worker-1:
+    image: spark:4.2.0-java21-python3
+    entrypoint: ["/opt/spark/bin/spark-class"]
+    command:
+      - org.apache.spark.deploy.worker.Worker
+      - --cores
+      - "1"
+      - --memory
+      - 1g
+      - spark://spark-master:7077
+    depends_on:
+      - spark-master
+    volumes:
+      - spark-data:/data
+
+  spark-worker-2:
+    image: spark:4.2.0-java21-python3
+    entrypoint: ["/opt/spark/bin/spark-class"]
+    command:
+      - org.apache.spark.deploy.worker.Worker
+      - --cores
+      - "1"
+      - --memory
+      - 1g
+      - spark://spark-master:7077
+    depends_on:
+      - spark-master
+    volumes:
+      - spark-data:/data
+
+  etcd:
+    image: gcr.io/etcd-development/etcd:v3.6.15
+    entrypoint: ["/usr/local/bin/etcd"]
+    command:
+      - --name=etcd
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --initial-cluster=etcd=http://etcd:2380
+      - --initial-cluster-state=new
+    volumes:
+      - etcd-data:/etcd-data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  ray-head:
+    <<: *ray-node
+    environment:
+      RAY_USAGE_STATS_ENABLED: "0"
+      DPC_URL: http://dpc:8000
+      API_TOKEN: ${API_TOKEN:-dev-token}
+      RAY_INTERNAL_TOKEN: ${RAY_INTERNAL_TOKEN:-ray-local-effect-token}
+      RAY_FAILURE_MODE: ${RAY_FAILURE_MODE:-none}
+      RAY_FAIL_DROP_ID: ${RAY_FAIL_DROP_ID:-}
+      RAY_SLOW_CALL_MIN_MS: ${RAY_SLOW_CALL_MIN_MS:-200}
+      RAY_SLOW_CALL_MAX_MS: ${RAY_SLOW_CALL_MAX_MS:-600}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ray start --head --port=6379 --num-cpus=0 --object-store-memory=100000000 --include-dashboard=false
+        exec python /app/gateway.py
+    ports:
+      - "127.0.0.1:8090:8090"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3).read()"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  ray-worker-1:
+    <<: *ray-node
+    command:
+      - ray
+      - start
+      - --address=ray-head:6379
+      - --num-cpus=1
+      - --object-store-memory=100000000
+      - --block
+    depends_on:
+      ray-head:
+        condition: service_healthy
+
+  ray-worker-2:
+    <<: *ray-node
+    command:
+      - ray
+      - start
+      - --address=ray-head:6379
+      - --num-cpus=1
+      - --object-store-memory=100000000
+      - --block
+    depends_on:
+      ray-head:
+        condition: service_healthy
+
+  coordinator-b:
     build: ./dpc
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
+      SPRING_DATASOURCE_USERNAME: dpc
+      SPRING_DATASOURCE_PASSWORD: dpc_local
+      API_TOKEN: dev-token
+      APP_COORDINATOR_ENABLED: "false"
+      APP_COORDINATOR_ID: coordinator-b
+      APP_ETCD_URL: http://etcd:2379
+    ports:
+      - "8003:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      etcd:
+        condition: service_healthy
+    restart: "no"
+
+  dpc:
+    build:
+      context: ./dpc
+      dockerfile: Dockerfile.spark
     environment:
       WEB_INTERNAL_TOKEN: ${WEB_INTERNAL_TOKEN:-local-web-dpc-token}
       DPC_LOCKER_SYNC_ENABLED: "${DPC_LOCKER_SYNC_ENABLED:-false}"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dpc
       SPRING_DATASOURCE_USERNAME: dpc
       SPRING_DATASOURCE_PASSWORD: dpc_local
-      API_TOKEN: dev-token
+      API_TOKEN: ${API_TOKEN:-dev-token}
       QUEUE_CAPACITY: ${QUEUE_CAPACITY:-50}
       WORKERS: ${WORKERS:-4}
       RESOURCE_MODE: ${RESOURCE_MODE:-locked}
@@ -169,6 +335,19 @@ services:
       DPC_PICKUP_GROUP_ID: dpc-pickup-code
       DPC_PICKUP_PUBLISH_DELAY_MS: "1000"
 
+      APP_REPORT_JSON_DIR: /data/report-json
+      APP_COORDINATOR_ENABLED: "true"
+      APP_COORDINATOR_ID: coordinator-a
+      APP_ETCD_URL: http://etcd:2379
+
+      DPC_EXECUTION_MODE: local
+      RAY_GATEWAY_URL: http://ray-head:8090
+      RAY_INTERNAL_TOKEN: ${RAY_INTERNAL_TOKEN:-ray-local-effect-token}
+      IN_FLIGHT_LIMIT: ${IN_FLIGHT_LIMIT:-2}
+
+    volumes:
+      - spark-data:/data
+
     ports:
       - "8000:8000"
 
@@ -181,10 +360,20 @@ services:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
+      spark-master:
+        condition: service_started
+      spark-data-init:
+        condition: service_completed_successfully
+      etcd:
+        condition: service_healthy
+      ray-head:
+        condition: service_healthy
 
-    restart: unless-stopped
+    restart: "no"
     stop_grace_period: 30s
 
 volumes:
   pgdata:
   kafka_data:
+  spark-data:
+  etcd-data:
