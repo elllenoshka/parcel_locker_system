@@ -12,6 +12,7 @@ FROM eclipse-temurin:21-jre
 WORKDIR /app
 
 COPY --from=build /app/target/dpc-0.0.1-SNAPSHOT.jar app.jar
+COPY analytics/fixtures /app/fixtures
 
 EXPOSE 8000
 

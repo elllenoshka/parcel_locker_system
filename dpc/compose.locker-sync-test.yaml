@@ -22,11 +22,14 @@ services:
       DPC_LOCKER_SYNC_RETRY_DELAY_MS: "1000"
       DPC_LOCKER_SYNC_TIMEOUT_MS: "5000"
 
+      APP_COORDINATOR_ENABLED: "false"
+      DPC_EXECUTION_MODE: local
+
       RESOURCE_MODE: locked
       RESOURCE_RACE_DELAY_MS: "0"
 
-      DPC_EXECUTION_MODE: local
       DPC_PICKUP_ENABLED: "false"
+
 
     depends_on:
       postgres:

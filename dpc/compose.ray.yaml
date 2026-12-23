@@ -68,6 +68,7 @@ services:
 
   dpc:
     environment:
+      APP_COORDINATOR_ENABLED: "false"
       DPC_EXECUTION_MODE: ray
       RAY_GATEWAY_URL: http://ray-head:8090
       API_TOKEN: ${API_TOKEN:-dev-token}
