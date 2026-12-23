@@ -3,7 +3,17 @@
 web:
   openapi: web/openapi.yaml
   base: http://localhost:8080
-  items: []
+  items:
+    - "О1.5"
+    - "О2.3"
+    - "Д2.4"
+    - "О3.3"
+    - "О3.4"
+    - "О4.4"
+    - "О4.5"
+    - "О5.3"
+    - "О5.4"
+    - "О6.4"
 
 dpc:
   openapi: dpc/openapi.yaml
@@ -21,7 +31,14 @@ dpc:
     path: /v1/locker-cells/locker-check
     ok_field: invariant_ok
 
-  items: []
+  items:
+    - "О3.2"
+    - "О4.1"
+    - "О4.4"
+    - "О4.5"
+    - "О5.1"
+    - "О5.3"
+    - "О6.3"
 
   compute:
     tolerance: 1.0e-6
