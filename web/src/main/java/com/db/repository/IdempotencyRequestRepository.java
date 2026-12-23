@@ -31,4 +31,17 @@ public interface IdempotencyRequestRepository extends JpaRepository<
         )
         """, nativeQuery = true)
     boolean tryAdvisoryLock(@Param("lockKey") String lockKey);
+
+    @Query("""
+    SELECT CASE WHEN COUNT(r) > 0 THEN true ELSE false END
+    FROM IdempotencyRequestEntity r
+    WHERE r.parcelId = :parcelId
+      AND r.operation IN (
+          'POST:/v1/parcels/{id}/drop-off',
+          'POST:/v1/parcels/{id}/drop-off:legacy'
+      )
+    """)
+    boolean existsDropOffRequestForParcel(
+            @Param("parcelId") String parcelId
+    );
 }

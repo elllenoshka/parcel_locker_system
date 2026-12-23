@@ -64,6 +64,24 @@ class DropOffRequestServiceTest {
     }
 
     @Test
+    void operationIdIsUsedAsDropIdWhenCreatingRequest() {
+        DropOffRequest request = service.prepare(
+                "sender", "p1", "request-123", "operation-123"
+        );
+
+        assertEquals("operation-123", request.dropId());
+        assertEquals("operation-123", mapperValue(stored()).dropId());
+    }
+
+    private DropOffRequest mapperValue(IdempotencyRequestEntity record) {
+        try {
+            return mapper.readValue(record.getResponse(), DropOffRequest.class);
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    @Test
     void sameKeyForAnotherParcelIsRejected() {
         service.prepare("sender", "p1", "request-123");
         var record = stored();
@@ -101,7 +119,7 @@ class DropOffRequestServiceTest {
         var client = mock(DropOffClient.class);
         when(client.submit(first)).thenThrow(new ResourceAccessException("timeout"))
                 .thenReturn(new DropOffResult(first.dropId(), "p1", "locker", "S", "queued", null));
-        var parcelsService = new ParcelService(parcels, null, null, client, service);
+        var parcelsService = new ParcelService(parcels, null, null, client, service,null,null);
         var ex = assertThrows(ResponseStatusException.class,
                 () -> parcelsService.dropOffParcel("sender", "p1", "request-123"));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());

@@ -2,8 +2,11 @@
 package com.service;
 
 import com.api.dto.*;
+import com.db.entity.CellEntity;
 import com.db.entity.ParcelEntity;
 import com.db.projection.ParcelListRow;
+import com.db.repository.CellRepository;
+import com.db.repository.IdempotencyRequestRepository;
 import com.db.repository.ParcelRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -25,19 +28,25 @@ public class ParcelService {
     private final ParcelCreationService parcelCreationService;
     private final DropOffClient dropOffClient;
     private final DropOffRequestService dropOffRequestService;
+    private final CellRepository cellRepository;
+    private final IdempotencyRequestRepository idempotencyRequestRepository;
 
     public ParcelService(
             ParcelRepository parcelRepository,
             ParcelCursorCodec parcelCursorCodec,
             ParcelCreationService parcelCreationService,
             DropOffClient dropOffClient,
-            DropOffRequestService dropOffRequestService
+            DropOffRequestService dropOffRequestService,
+            CellRepository cellRepository,
+            IdempotencyRequestRepository idempotencyRequestRepository
     ) {
         this.parcelRepository = parcelRepository;
         this.parcelCursorCodec = parcelCursorCodec;
         this.parcelCreationService = parcelCreationService;
         this.dropOffClient = dropOffClient;
         this.dropOffRequestService = dropOffRequestService;
+        this.cellRepository = cellRepository;
+        this.idempotencyRequestRepository = idempotencyRequestRepository;
     }
 
     public CreateParcelResponse createParcel(
@@ -218,7 +227,18 @@ public class ParcelService {
     }
 
     public void dropOffParcel(String senderId, String parcelId, String idempotencyKey) {
-        DropOffRequest request = dropOffRequestService.prepare(senderId, parcelId, idempotencyKey);
+        submitDropOffOperation(senderId, parcelId, idempotencyKey, null);
+    }
+
+    public void submitDropOffOperation(
+            String senderId,
+            String parcelId,
+            String idempotencyKey,
+            String operationId
+    ) {
+        DropOffRequest request = dropOffRequestService.prepare(
+                senderId, parcelId, idempotencyKey, operationId
+        );
         DropOffResult result;
         try {
             result = dropOffClient.submit(request);
@@ -227,10 +247,14 @@ public class ParcelService {
                     "DPC response unavailable. Retry with the same Idempotency-Key.", ex);
         }
 
-        if (result == null) {
+        if (result == null
+                || !request.dropId().equals(result.dropId())
+                || !request.parcelId().equals(result.parcelId())
+                || !request.lockerId().equals(result.lockerId())
+                || !request.size().equals(result.size())) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY,
-                    "DPC returned an empty response."
+                    "DPC returned an invalid or empty drop-off response."
             );
         }
     }
@@ -260,5 +284,69 @@ public class ParcelService {
                     "SHA-256 algorithm is unavailable", e
             );
         }
+    }
+
+
+    @Transactional
+    public ParcelWithVersion cancelParcel(String senderId, String parcelId) {
+        ParcelEntity parcel = parcelRepository.findByIdForUpdate(parcelId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Parcel not found."
+                ));
+
+        if (!parcel.getSenderId().equals(senderId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Parcel not found."
+            );
+        }
+
+        if (idempotencyRequestRepository.existsDropOffRequestForParcel(parcelId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Parcel drop-off has already been initiated and cannot be cancelled."
+            );
+        }
+
+        if (!"held".equals(parcel.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only held parcels can be cancelled."
+            );
+        }
+
+        CellEntity cell = cellRepository.findByIdForUpdate(parcel.getCellId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Reserved cell not found."
+                ));
+
+        if (!"reserved".equals(cell.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Parcel cell is not reserved."
+            );
+        }
+
+        parcel.setStatus("cancelled");
+        parcel.setVersion(parcel.getVersion() + 1);
+
+        cell.setStatus("free");
+        cell.setVersion(cell.getVersion() + 1);
+
+        ParcelItemResponse response = new ParcelItemResponse(
+                parcel.getId(),
+                cell.getLockerId(),
+                cell.getId(),
+                parcel.getRecipientPhone(),
+                parcel.getWeightG(),
+                parcel.getSize(),
+                parcel.getStatus(),
+                parcel.getCreatedAt(),
+                parcel.getExpiresAt()
+        );
+
+        return new ParcelWithVersion(response, parcel.getVersion());
     }
 }

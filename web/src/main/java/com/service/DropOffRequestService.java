@@ -34,9 +34,19 @@ public class DropOffRequestService {
         this.mapper = mapper;
     }
 
-    // This transaction commits the immutable DPC request before any HTTP call.
+    // The immutable DPC request is committed with its operation before the HTTP call.
     @Transactional
     public DropOffRequest prepare(String senderId, String parcelId, String key) {
+        return prepare(senderId, parcelId, key, null);
+    }
+
+    @Transactional
+    public DropOffRequest prepare(
+            String senderId,
+            String parcelId,
+            String key,
+            String requestedDropId
+    ) {
         String operation = key == null ? LEGACY_OPERATION : OPERATION;
         if (key == null) {
             key = parcelId;
@@ -76,7 +86,10 @@ public class DropOffRequestService {
         }
         var row = parcels.findParcelForDropOff(parcelId, senderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Parcel not found."));
-        var request = new DropOffRequest(UUID.randomUUID().toString(), row.getId(),
+        String dropId = requestedDropId == null
+                ? UUID.randomUUID().toString()
+                : requestedDropId;
+        var request = new DropOffRequest(dropId, row.getId(),
                 row.getLockerId(), row.getSize());
         var record = new IdempotencyRequestEntity();
         record.setSenderId(senderId);
