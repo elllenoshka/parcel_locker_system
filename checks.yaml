@@ -1,36 +1,28 @@
-# Початкова конфігурація перевірок спільного проєкту C11 «Поштомати».
-# Формат секції Web взято з joint/checks-template.yaml викладача.
-# Файл OpenAPI вказано відносно цього checks.yaml (кореня репозиторію).
-# Наявність цього файла НЕ означає, що API запущено або лабораторні пройшли перевірки.
+# Конфігурація перевірок спільного проєкту C11 «Поштомати».
 
 web:
   openapi: web/openapi.yaml
   base: http://localhost:8080
-  # Ядро перевіряється завжди. О1.5, О1.6 та додаткові пункти поки не заявляємо.
   items: []
 
 dpc:
   openapi: dpc/openapi.yaml
   base: http://localhost:8000
-  # У Compose сервіс має назву dpc, а в конфігурації DPC checker очікує роль api.
+
   services:
     api: dpc
     ray-worker: ray-worker-1
+    coordinator-a: dpc
+    coordinator-b: coordinator-b
 
-  # Тривалість контрольного навантаження О1.4 у секундах.
   load_s: 10
 
-  # Маршрут і поле, за якими checker перевіряє предметний інваріант О1.4.
   resource:
     path: /v1/locker-cells/locker-check
     ok_field: invariant_ok
 
-  # О1.1–О1.4 — ядро ЛР1, тому items залишається порожнім.
-  # О1.5 можна додати сюди лише після його реалізації та перевірки.
   items: []
 
-  # Налаштування перевірки ЛР2.
-  # bench_n має відповідати n фактично обраного benchmark.
   compute:
     tolerance: 1.0e-6
     bench_n: 500000000
@@ -41,7 +33,7 @@ dpc:
         - shared_locked
         - local
 
-  # ЛР4 — Spark: перевірка аналітичних звітів.
+  # ЛР4 — Spark
   reports:
     wait_field: status
     field: items
@@ -50,17 +42,25 @@ dpc:
       - day
       - size
 
-  # ЛР5 — Kafka: перевірка панелі потокових даних.
+  # ЛР5 — Kafka
   panel:
     field: items
     keys:
       - locker_id
       - window_start
+    prepare:
+      method: POST
+      path: /v1/stream/scenario
+      body:
+        fresh: true
 
-  # ЛР6 — etcd: налаштування перевірки історії.
-  # Маршрут /v1/history/check необхідно реалізувати перед перевіркою.
+  # ЛР6 — etcd
+  coordinators:
+    coordinator-a: dpc
+    coordinator-b: coordinator-b
+
+  lease_ttl_s: 5
+
   history:
     check: /v1/history/check
     ok_field: ok
-
-# Сценарій Web -> DPC додамо після реалізації та інтеграції обох API.
