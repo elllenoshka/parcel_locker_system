@@ -19,7 +19,7 @@ public class ParcelRedirectHistoryEntity {
     private String parcelId;
 
     @Column(name = "sender_id", nullable = false)
-    private String senderId;
+    private String userId;
 
     @Column(name = "source_cell_id", nullable = false)
     private String sourceCellId;
@@ -45,7 +45,7 @@ public class ParcelRedirectHistoryEntity {
     public ParcelRedirectHistoryEntity(
             String id,
             String parcelId,
-            String senderId,
+            String userId,
             String sourceCellId,
             String targetCellId,
             String idempotencyKey,
@@ -55,7 +55,7 @@ public class ParcelRedirectHistoryEntity {
     ) {
         this.id = id;
         this.parcelId = parcelId;
-        this.senderId = senderId;
+        this.userId = userId;
         this.sourceCellId = sourceCellId;
         this.targetCellId = targetCellId;
         this.idempotencyKey = idempotencyKey;
@@ -66,7 +66,7 @@ public class ParcelRedirectHistoryEntity {
 
     public String getId() { return id; }
     public String getParcelId() { return parcelId; }
-    public String getSenderId() { return senderId; }
+    public String getUserId() { return userId; }
     public String getSourceCellId() { return sourceCellId; }
     public String getTargetCellId() { return targetCellId; }
     public String getIdempotencyKey() { return idempotencyKey; }
