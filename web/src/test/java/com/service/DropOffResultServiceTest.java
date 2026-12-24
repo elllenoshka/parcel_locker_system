@@ -28,7 +28,7 @@ class DropOffResultServiceTest {
     private final ProcessedMessageRepository messages = mock(ProcessedMessageRepository.class);
     private final OperationRepository operations = mock(OperationRepository.class);
     private final DropOffResultService service = new DropOffResultService(
-            parcels, cells, messages, operations, new ObjectMapper());
+            parcels, cells, messages, operations, new ObjectMapper(), mock(NotificationCreationService.class));
     private final ParcelEntity parcel = new ParcelEntity();
     private final CellEntity cell = new CellEntity();
 
