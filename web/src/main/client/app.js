@@ -487,6 +487,159 @@ const parcelsList = document.querySelector("#parcels-list");
 let parcelsLoading = false;
 let parcelsController = null;
 
+const dropOffAttempts = new Map();
+const dropOffBusy = new Set();
+
+function dropOffStorageKey(userId, parcelId) {
+    return `parcel-locker:drop-off:${userId}:${parcelId}`;
+}
+
+function getDropOffAttempt(userId, parcelId) {
+    const storageKey = dropOffStorageKey(userId, parcelId);
+    let attempt = dropOffAttempts.get(storageKey);
+
+    if (!attempt) {
+        try {
+            attempt = JSON.parse(sessionStorage.getItem(storageKey));
+        } catch {}
+    }
+
+    if (!attempt || typeof attempt.key !== "string") {
+        attempt = {
+            key: crypto.randomUUID(),
+            operationId: null
+        };
+    }
+
+    dropOffAttempts.set(storageKey, attempt);
+
+    try {
+        sessionStorage.setItem(storageKey, JSON.stringify(attempt));
+    } catch {}
+
+    return attempt;
+}
+
+function clearDropOffAttempt(userId, parcelId) {
+    const key = dropOffStorageKey(userId, parcelId);
+    dropOffAttempts.delete(key);
+
+    try {
+        sessionStorage.removeItem(key);
+    } catch {}
+}
+
+async function startDropOff(parcelId, button, statusLine) {
+    if (
+        !currentUser ||
+        authBusy ||
+        submitting ||
+        dropOffBusy.has(parcelId)
+    ) return;
+
+    const userId = currentUser.id;
+    const attempt = getDropOffAttempt(userId, parcelId);
+
+    dropOffBusy.add(parcelId);
+    button.disabled = true;
+    button.textContent = "Виконується…";
+    statusLine.textContent = "Надсилаємо запит на закладення…";
+
+    try {
+        let response;
+
+        if (!attempt.operationId) {
+            response = await requestJson(
+                `/v1/parcels/${encodeURIComponent(parcelId)}/drop-off`,
+                {
+                    method: "POST",
+                    headers: {
+                        Accept: "application/json, application/problem+json",
+                        "Idempotency-Key": attempt.key
+                    }
+                }
+            );
+
+            if (
+                response.status !== 202 ||
+                typeof response.data?.id !== "string"
+            ) {
+                throw new Error("Некоректна відповідь запуску Drop-off.");
+            }
+
+            attempt.operationId = response.data.id;
+
+            try {
+                sessionStorage.setItem(
+                    dropOffStorageKey(userId, parcelId),
+                    JSON.stringify(attempt)
+                );
+            } catch {}
+        }
+
+        const path = `/v1/operations/${encodeURIComponent(attempt.operationId)}`;
+        const deadline = Date.now() + 60000;
+
+        while (true) {
+            const operation =
+                response?.data?.id === attempt.operationId
+                    ? response.data
+                    : (await requestJson(path, {
+                        headers: { Accept: "application/json" }
+                    })).data;
+
+            response = null;
+
+            if (operation?.id !== attempt.operationId) {
+                throw new Error("Неочікуваний ідентифікатор операції.");
+            }
+
+            if (operation.status === "succeeded") {
+                statusLine.textContent = "Посилку успішно закладено!";
+                clearDropOffAttempt(userId, parcelId);
+                await loadAllParcels();
+                return;
+            }
+
+            if (operation.status === "failed") {
+                clearDropOffAttempt(userId, parcelId);
+                throw new Error(
+                    operation.errorCode ||
+                    operation.errorMessage ||
+                    "Drop-off завершився помилкою."
+                );
+            }
+
+            if (!["pending", "running"].includes(operation.status)) {
+                throw new Error("Невідомий стан операції.");
+            }
+
+            statusLine.textContent =
+                `Операція ${attempt.operationId}: очікуємо результат…`;
+
+            if (Date.now() >= deadline) {
+                throw new Error(
+                    "Час очікування минув. Натисніть ще раз, щоб перевірити ту саму операцію."
+                );
+            }
+
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    } catch (error) {
+        statusLine.textContent =
+            `Не вдалося завершити перевірку: ${error.message}`;
+
+        if (error.status === 401) {
+            statusLine.textContent += " Увійдіть знову.";
+        }
+
+        button.textContent = "Повторити / перевірити Drop-off";
+        button.disabled = false;
+    } finally {
+        dropOffBusy.delete(parcelId);
+    }
+}
+
 const pickupSection = document.querySelector("#pickup-operation-section");
 const pickupMessage = document.querySelector("#pickup-operation-message");
 const stopPickupButton = document.querySelector("#stop-pickup-waiting");
@@ -778,6 +931,23 @@ function renderParcels(items) {
             });
 
             item.append(redirectButton);
+
+            const dropOffButton = document.createElement("button");
+            dropOffButton.type = "button";
+            dropOffButton.className = "drop-off-button";
+            dropOffButton.textContent = "Закласти посилку";
+            dropOffButton.disabled = dropOffBusy.has(parcel.id);
+
+            const dropOffStatus = document.createElement("p");
+            dropOffStatus.className = "drop-off-status";
+            dropOffStatus.setAttribute("role", "status");
+            dropOffStatus.setAttribute("aria-live", "polite");
+
+            dropOffButton.addEventListener("click", () => {
+                startDropOff(parcel.id, dropOffButton, dropOffStatus);
+            });
+
+            item.append(dropOffButton, dropOffStatus);
         }
 
         if (

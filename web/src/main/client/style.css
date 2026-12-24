@@ -310,3 +310,33 @@ button:focus-visible {
 #parcels-list button {
     margin-top: 12px;
 }
+
+/* Drop-off button */
+.drop-off-button {
+    margin-top: 10px;
+    background: #136b45;
+    color: #fff;
+    border: 1px solid #8ce2b1;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.drop-off-button:hover:not(:disabled) {
+    background: #0c5636;
+}
+
+.drop-off-button:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.drop-off-status {
+    white-space: pre-wrap;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 8px 0 0;
+}
+
+.drop-off-status:empty {
+    display: none;
+}
