@@ -9,6 +9,7 @@ import com.db.repository.OperationRepository;
 import com.db.repository.ParcelRepository;
 import com.db.repository.ProcessedMessageRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,19 +30,22 @@ public class DropOffResultService {
     private final ProcessedMessageRepository processedMessageRepository;
     private final OperationRepository operationRepository;
     private final ObjectMapper objectMapper;
+    private final NotificationCreationService notificationCreationService;
 
     public DropOffResultService(
             ParcelRepository parcelRepository,
             CellRepository cellRepository,
             ProcessedMessageRepository processedMessageRepository,
             OperationRepository operationRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            NotificationCreationService notificationCreationService
     ) {
         this.parcelRepository = parcelRepository;
         this.cellRepository = cellRepository;
         this.processedMessageRepository = processedMessageRepository;
         this.operationRepository = operationRepository;
         this.objectMapper = objectMapper;
+        this.notificationCreationService = notificationCreationService;
     }
 
     @Transactional
@@ -77,12 +81,14 @@ public class DropOffResultService {
                 cellSize,
                 resultType.isFailure() ? reasonCode : null
         );
+
         if (inserted == 0) {
             return;
         }
 
         OperationEntity operation = operationRepository.findByIdForUpdate(dropId)
-                .orElse(null); // Older drop-off requests did not have an operation row.
+                .orElse(null);
+
         if (operation != null
                 && (!OPERATION_TYPE.equals(operation.getOperationType())
                 || !parcelId.equals(operation.getParcelId()))) {
@@ -95,6 +101,7 @@ public class DropOffResultService {
                 .orElseThrow(() -> new IllegalStateException(
                         "Parcel not found: " + parcelId
                 ));
+
         CellEntity cell = cellRepository.findByIdForUpdate(parcel.getCellId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Cell not found: " + parcel.getCellId()
@@ -108,31 +115,63 @@ public class DropOffResultService {
         }
 
         if (operation != null && isTerminal(operation.getStatus())) {
-            processedMessageRepository.setDisposition(HANDLER, eventId, "conflict");
+            processedMessageRepository.setDisposition(
+                    HANDLER, eventId, "conflict"
+            );
             return;
         }
 
         if (resultType.isFailure()) {
             if (!"held".equals(parcel.getStatus())
                     || !"reserved".equals(cell.getStatus())) {
-                processedMessageRepository.setDisposition(HANDLER, eventId, "conflict");
+                processedMessageRepository.setDisposition(
+                        HANDLER, eventId, "conflict"
+                );
                 return;
             }
-            finishOperation(operation, "failed", resultType, dropId, parcelId,
-                    lockerId, cellSize, reasonCode);
+
+            finishOperation(
+                    operation,
+                    eventId,
+                    "failed",
+                    resultType,
+                    dropId,
+                    parcelId,
+                    lockerId,
+                    cellSize,
+                    reasonCode
+            );
+
             if (operation != null) {
-                processedMessageRepository.setDisposition(HANDLER, eventId, "applied");
+                processedMessageRepository.setDisposition(
+                        HANDLER, eventId, "applied"
+                );
             }
+
             return;
         }
 
         if ("dropped".equals(parcel.getStatus())
                 && "occupied".equals(cell.getStatus())) {
-            finishOperation(operation, "succeeded", resultType, dropId, parcelId,
-                    lockerId, cellSize, null);
+
+            finishOperation(
+                    operation,
+                    eventId,
+                    "succeeded",
+                    resultType,
+                    dropId,
+                    parcelId,
+                    lockerId,
+                    cellSize,
+                    null
+            );
+
             if (operation != null) {
-                processedMessageRepository.setDisposition(HANDLER, eventId, "applied");
+                processedMessageRepository.setDisposition(
+                        HANDLER, eventId, "applied"
+                );
             }
+
             return;
         }
 
@@ -141,6 +180,7 @@ public class DropOffResultService {
                     "Parcel is not in held state: " + parcel.getId()
             );
         }
+
         if (!"reserved".equals(cell.getStatus())) {
             throw new IllegalStateException(
                     "Cell is not in reserved state: " + cell.getId()
@@ -149,18 +189,33 @@ public class DropOffResultService {
 
         parcel.setStatus("dropped");
         parcel.setVersion(parcel.getVersion() + 1);
+
         cell.setStatus("occupied");
         cell.setVersion(cell.getVersion() + 1);
+
         parcelRepository.save(parcel);
         cellRepository.save(cell);
 
-        finishOperation(operation, "succeeded", resultType, dropId, parcelId,
-                lockerId, cellSize, null);
-        processedMessageRepository.setDisposition(HANDLER, eventId, "applied");
+        finishOperation(
+                operation,
+                eventId,
+                "succeeded",
+                resultType,
+                dropId,
+                parcelId,
+                lockerId,
+                cellSize,
+                null
+        );
+
+        processedMessageRepository.setDisposition(
+                HANDLER, eventId, "applied"
+        );
     }
 
     private void finishOperation(
             OperationEntity operation,
+            String eventId,
             String status,
             DropOffResultType resultType,
             String dropId,
@@ -174,36 +229,62 @@ public class DropOffResultService {
         }
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dropId", dropId);
         result.put("parcelId", parcelId);
         result.put("lockerId", lockerId);
         result.put("cellSize", cellSize);
         result.put("eventType", resultType.eventType());
+
         if (reasonCode != null) {
             result.put("reasonCode", reasonCode);
         }
 
+        JsonNode resultNode = objectMapper.valueToTree(result);
+
         try {
-            operation.setResult(objectMapper.writeValueAsString(result));
+            operation.setResult(
+                    objectMapper.writeValueAsString(result)
+            );
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Could not serialize drop-off operation result", ex);
+            throw new IllegalStateException(
+                    "Could not serialize drop-off operation result", ex
+            );
         }
 
         operation.setStatus(status);
         operation.setVersion(operation.getVersion() + 1);
         operation.setUpdatedAt(now);
+
         if (operation.getStartedAt() == null) {
             operation.setStartedAt(now);
         }
+
         operation.setFinishedAt(now);
-        operation.setErrorCode("failed".equals(status) ? reasonCode : null);
-        operation.setErrorMessage("failed".equals(status) ? reasonCode : null);
+
+        operation.setErrorCode(
+                "failed".equals(status) ? reasonCode : null
+        );
+
+        operation.setErrorMessage(
+                "failed".equals(status) ? reasonCode : null
+        );
+
         operationRepository.save(operation);
+
+        notificationCreationService.create(
+                operation.getOwnerId(),
+                eventId,
+                resultType.eventType(),
+                operation.getId(),
+                resultNode
+        );
     }
 
     private boolean isTerminal(String status) {
-        return "succeeded".equals(status) || "failed".equals(status);
+        return "succeeded".equals(status)
+                || "failed".equals(status);
     }
 
     private boolean isBlank(String value) {

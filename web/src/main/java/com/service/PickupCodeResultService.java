@@ -1,26 +1,19 @@
 package com.service;
 
-import com.db.entity.NotificationEntity;
 import com.db.entity.OperationEntity;
-import com.db.entity.OutboxEventEntity;
 import com.db.entity.ProcessedMessageEntity;
-import com.db.repository.NotificationRepository;
 import com.db.repository.OperationRepository;
-import com.db.repository.OutboxEventRepository;
 import com.db.repository.ProcessedMessageRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.UUID;
 
 @Service
 public class PickupCodeResultService {
@@ -32,26 +25,19 @@ public class PickupCodeResultService {
 
     private final OperationRepository operationRepository;
     private final ProcessedMessageRepository processedMessageRepository;
-    private final NotificationRepository notificationRepository;
-    private final OutboxEventRepository outboxEventRepository;
     private final ObjectMapper objectMapper;
-    private final JdbcTemplate jdbcTemplate;
+    private final NotificationCreationService notificationCreationService;
 
     public PickupCodeResultService(
             OperationRepository operationRepository,
             ProcessedMessageRepository processedMessageRepository,
-            NotificationRepository notificationRepository,
-            OutboxEventRepository outboxEventRepository,
             ObjectMapper objectMapper,
-            JdbcTemplate jdbcTemplate
+            NotificationCreationService notificationCreationService
     ) {
         this.operationRepository = operationRepository;
         this.processedMessageRepository = processedMessageRepository;
-        this.notificationRepository = notificationRepository;
-        this.outboxEventRepository = outboxEventRepository;
         this.objectMapper = objectMapper;
-        this.jdbcTemplate = jdbcTemplate;
-    
+        this.notificationCreationService = notificationCreationService;
     }
 
     @Transactional
@@ -152,37 +138,13 @@ public class PickupCodeResultService {
 
         operationRepository.save(operation);
 
-        NotificationEntity notification = new NotificationEntity();
-        notification.setId(UUID.randomUUID().toString());
-        notification.setUserId(operation.getOwnerId());
-        notification.setPosition(nextNotificationPosition(operation.getOwnerId()));
-        notification.setEventId(eventId);
-        notification.setType(notificationType);
-        notification.setPayload(resultJson);
-        notification.setCreatedAt(now);
-
-        notificationRepository.save(notification);
-
-        ObjectNode eventPayload = objectMapper.createObjectNode();
-
-        eventPayload.put("notificationId", notification.getId());
-        eventPayload.put("position", Long.toString(notification.getPosition()));
-        eventPayload.put("userId", notification.getUserId());
-        eventPayload.put("eventId", notification.getEventId());
-        eventPayload.put("type", notification.getType());
-        eventPayload.set("payload", result);
-
-        OutboxEventEntity outboxEvent = new OutboxEventEntity(
-                UUID.randomUUID().toString(),
+        notificationCreationService.create(
+                operation.getOwnerId(),
+                eventId,
+                notificationType,
                 operation.getId(),
-                "notification.created",
-                "notification",
-                notification.getId(),
-                1L,
-                eventPayload.toString()
+                result
         );
-
-        outboxEventRepository.save(outboxEvent);
 
         ProcessedMessageEntity processed = new ProcessedMessageEntity();
         processed.setHandler(HANDLER);
@@ -190,20 +152,7 @@ public class PickupCodeResultService {
         processed.setProcessedAt(now);
 
         processedMessageRepository.save(processed);
-        entityManager.flush();
-    }
 
-    private long nextNotificationPosition(String userId) {
-        Long position = jdbcTemplate.queryForObject("""
-                INSERT INTO notification_position_counter (user_id, last_position)
-                VALUES (?, 1)
-                ON CONFLICT (user_id) DO UPDATE
-                SET last_position = notification_position_counter.last_position + 1
-                RETURNING last_position
-                """, Long.class, userId);
-        if (position == null) {
-            throw new IllegalStateException("Could not allocate notification position");
-        }
-        return position;
+        entityManager.flush();
     }
 }

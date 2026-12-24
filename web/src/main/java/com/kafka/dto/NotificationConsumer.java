@@ -1,5 +1,4 @@
-
-package com.kafka;
+package com.kafka.dto;
 
 import com.api.WsConnectionHandler;
 import com.fasterxml.jackson.databind.JsonNode;
