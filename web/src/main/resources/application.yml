@@ -63,4 +63,4 @@ app:
     drop-off-result-group-id: ${DROP_OFF_RESULT_GROUP_ID:drop-off-result-web}
   features:
     parcel-redirection:
-      enabled: ${PARCEL_REDIRECTION_ENABLED:false}
+      enabled: ${PARCEL_REDIRECTION_ENABLED:true}

@@ -3,11 +3,7 @@ package com.service;
 import com.db.entity.CellEntity;
 import com.db.entity.IdempotencyRequestEntity;
 import com.db.entity.ParcelEntity;
-import com.db.repository.CellRepository;
-import com.db.repository.IdempotencyRequestRepository;
-import com.db.repository.LockerRepository;
-import com.db.repository.ParcelRepository;
-import com.db.repository.ParcelRedirectHistoryRepository;
+import com.db.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,7 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 class ParcelRedirectServiceTest {
@@ -27,8 +24,9 @@ class ParcelRedirectServiceTest {
     private final LockerRepository lockers = mock(LockerRepository.class);
     private final IdempotencyRequestRepository requests = mock(IdempotencyRequestRepository.class);
     private final ParcelRedirectHistoryRepository redirectHistory = mock(ParcelRedirectHistoryRepository.class);
+    private final AppUserRepository appUserRepository = mock(AppUserRepository.class);
     private final ParcelRedirectService service = new ParcelRedirectService(parcels, cells,
-            lockers, requests, new ObjectMapper().findAndRegisterModules(), redirectHistory, true);
+            lockers, requests, new ObjectMapper().findAndRegisterModules(), redirectHistory, appUserRepository, true);
     private final ParcelEntity parcel = new ParcelEntity();
     private final CellEntity source = new CellEntity();
     private final CellEntity target = new CellEntity();
@@ -84,7 +82,7 @@ class ParcelRedirectServiceTest {
     @Test
     void redirectionCanBeDisabledByFeatureFlag() {
         var disabled = new ParcelRedirectService(parcels, cells, lockers, requests,
-                new ObjectMapper().findAndRegisterModules(), redirectHistory, false);
+                new ObjectMapper().findAndRegisterModules(), redirectHistory, appUserRepository, false);
         var error = assertThrows(ResponseStatusException.class,
                 () -> disabled.redirect("sender", "parcel", "new-locker", "request-123", 3));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
@@ -105,7 +103,7 @@ class ParcelRedirectServiceTest {
                 .thenReturn(Optional.of(saved.getValue()));
 
         var disabled = new ParcelRedirectService(parcels, cells, lockers, requests,
-                new ObjectMapper().findAndRegisterModules(), redirectHistory, false);
+                new ObjectMapper().findAndRegisterModules(), redirectHistory, appUserRepository, false);
         var replay = disabled.redirect("sender", "parcel", "new-locker", "request-123", 3);
 
         assertEquals(4L, replay.version().longValue());

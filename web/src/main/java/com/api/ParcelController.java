@@ -3,9 +3,9 @@ package com.api;
 
 import com.api.dto.*;
 import com.db.entity.OperationEntity;
+import com.service.OperationService;
 import com.service.ParcelRedirectService;
 import com.service.ParcelService;
-import com.service.OperationService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -188,7 +188,9 @@ public class ParcelController {
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody RedirectParcelRequest request
     ) {
-        String senderId = getUserId(session);
+        String userId = getUserId(session);
+        String role = (String) session.getAttribute("role");
+        boolean isStaff = "staff".equalsIgnoreCase(role);
 
         if (ifMatch == null || ifMatch.isBlank()) {
             throw new ResponseStatusException(
@@ -217,7 +219,7 @@ public class ParcelController {
         }
 
         ParcelWithVersion result = parcelRedirectService.redirect(
-                senderId,
+                userId,
                 id,
                 request.targetLockerId(),
                 idempotencyKey,

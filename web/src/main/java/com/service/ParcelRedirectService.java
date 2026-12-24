@@ -6,11 +6,7 @@ import com.db.entity.CellEntity;
 import com.db.entity.IdempotencyRequestEntity;
 import com.db.entity.ParcelEntity;
 import com.db.entity.ParcelRedirectHistoryEntity;
-import com.db.repository.CellRepository;
-import com.db.repository.IdempotencyRequestRepository;
-import com.db.repository.LockerRepository;
-import com.db.repository.ParcelRepository;
-import com.db.repository.ParcelRedirectHistoryRepository;
+import com.db.repository.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,11 +34,13 @@ public class ParcelRedirectService {
     private final ObjectMapper mapper;
     private final ParcelRedirectHistoryRepository redirectHistory;
     private final boolean redirectionEnabled;
+    private final AppUserRepository appUserRepository;
 
     public ParcelRedirectService(ParcelRepository parcels, CellRepository cells,
             LockerRepository lockers, IdempotencyRequestRepository requests,
             ObjectMapper mapper,
             ParcelRedirectHistoryRepository redirectHistory,
+                                 AppUserRepository appUserRepository,
             @Value("${app.features.parcel-redirection.enabled:false}") boolean redirectionEnabled) {
         this.parcels = parcels;
         this.cells = cells;
@@ -51,18 +49,19 @@ public class ParcelRedirectService {
         this.mapper = mapper;
         this.redirectHistory = redirectHistory;
         this.redirectionEnabled = redirectionEnabled;
+        this.appUserRepository = appUserRepository;
     }
 
     @Transactional
-    public ParcelWithVersion redirect(String senderId, String parcelId,
-            String targetLockerId, String idempotencyKey, long expectedVersion) {
+    public ParcelWithVersion redirect(String userId, String parcelId,
+                                      String targetLockerId, String idempotencyKey, long expectedVersion){
         if (targetLockerId == null || targetLockerId.isBlank()
                 || idempotencyKey == null || idempotencyKey.length() < 8
                 || idempotencyKey.length() > 128) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Target locker and a valid idempotency key are required.");
         }
-        String lockKey = senderId.length() + ":" + senderId
+        String lockKey = userId.length() + ":" + userId
                 + OPERATION.length() + ":" + OPERATION
                 + idempotencyKey.length() + ":" + idempotencyKey;
         if (!requests.tryAdvisoryLock(lockKey)) {
@@ -76,7 +75,8 @@ public class ParcelRedirectService {
                         "Parcel not found."
                 ));
 
-        if (!senderId.equals(parcel.getSenderId())) {
+        boolean isStaff = appUserRepository.findStaffByUserId(userId);
+        if (!isStaff && !userId.equals(parcel.getSenderId())) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Parcel not found."
@@ -86,7 +86,7 @@ public class ParcelRedirectService {
         String hash = requestHash(parcelId, targetLockerId);
         Instant now = Instant.now();
         IdempotencyRequestEntity existing = requests
-                .findBySenderIdAndOperationAndIdempotencyKey(senderId, OPERATION, idempotencyKey)
+                .findBySenderIdAndOperationAndIdempotencyKey(userId, OPERATION, idempotencyKey)
                 .orElse(null);
         if (existing != null && (existing.getExpiresAt() == null
                 || existing.getExpiresAt().isAfter(now))) {
@@ -149,7 +149,7 @@ public class ParcelRedirectService {
         redirectHistory.save(new ParcelRedirectHistoryEntity(
                 java.util.UUID.randomUUID().toString(),
                 parcelId,
-                senderId,
+                userId,
                 source.getId(),
                 target.getId(),
                 idempotencyKey,
@@ -163,7 +163,7 @@ public class ParcelRedirectService {
                 parcel.getWeightG(), parcel.getSize(), parcel.getStatus(), parcel.getCreatedAt(),
                 parcel.getExpiresAt()), parcel.getVersion());
         IdempotencyRequestEntity request = new IdempotencyRequestEntity();
-        request.setSenderId(senderId);
+        request.setSenderId(userId);
         request.setOperation(OPERATION);
         request.setIdempotencyKey(idempotencyKey);
         request.setRequestHash(hash);

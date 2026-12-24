@@ -38,4 +38,15 @@ public interface AppUserRepository
     Optional<String> findPhoneByUserId(
             @Param("userId") String userId
     );
+
+    @Query(value = """
+    SELECT EXISTS (
+            Select 1
+            From app_user
+            where id = :userId and role='staff'
+        )
+    """, nativeQuery = true)
+    boolean findStaffByUserId(
+            @Param("userId") String userId
+    );
 }
